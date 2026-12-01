@@ -835,8 +835,9 @@ limitations under the License.
           <arg type="System.Int32" />
           <arg type="System.Char" />
         </method>
-        <!-- sb.Append(provider, $"..."): the interpolated string is written as a string, which the provider leaves as it is. -->
-        <method name="Append" Template="{this}:Append({1})">
+        <!-- sb.Append(provider, $"..."): the interpolated string is written as a string, which the provider leaves as it is.
+             The provider is still run, before the string, as C# runs it: select(2, ...) gives the string alone. -->
+        <method name="Append" Template="{this}:Append((select(2, {0}, {1})))">
           <arg type="System.IFormatProvider" />
           <arg type="System.Text.StringBuilder.AppendInterpolatedStringHandler" />
         </method>
