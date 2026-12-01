@@ -935,7 +935,12 @@ local function slice(T, source, first, last)
           count = count + 1
           items[count] = v
         end
-        i, to = first(count) - 1, last(count)
+        -- TakeLast(9) of 4 items starts at the first, not before it.
+        local from = first(count)
+        if from < 1 then
+          from = 1
+        end
+        i, to = from - 1, last(count)
       end
       i = i + 1
       if i <= to then
