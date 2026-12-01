@@ -974,7 +974,7 @@ namespace CSharpLua {
             var eventSymbol = (IEventSymbol)variableSymbol;
             if (!IsEventField(eventSymbol)) {
               var eventName = GetMemberName(eventSymbol);
-              var innerName = AddInnerName(eventSymbol);
+              var innerName = generator_.GetInnerName(eventSymbol);  // a raise read before may have named it
               LuaExpressionSyntax valueExpression = GetFieldValueExpression(typeSymbol, variable.Initializer?.Value, out bool valueIsLiteral, out var statements);
               LuaExpressionSyntax typeExpression = null;
               if (isStatic) {
@@ -3319,7 +3319,11 @@ namespace CSharpLua {
           return BuildStaticFieldName(symbol, isReadOnly, node);
         }
 
-        LuaIdentifierNameSyntax fieldName = GetMemberName(symbol);
+        // A field-like event that is not kept as a plain field (one that overrides or may be overridden) keeps its handlers
+        // under its inner name, which is another than the event's where a base type has the name (System.event("Fired1")).
+        LuaIdentifierNameSyntax fieldName = !isProperty && !IsEventField((IEventSymbol)symbol)
+          ? generator_.GetInnerName(symbol)
+          : GetMemberName(symbol);
         if (IsInternalNode(node)) {
           return LuaIdentifierNameSyntax.This.MemberAccess(fieldName);
         }
