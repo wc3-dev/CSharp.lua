@@ -1,0 +1,18 @@
+# T1
+(False)
+(False)
+(False)
+(True)
+# T2
+(True)
+# T3
+(False)
+(True)
+(True)
+(True)
+(True)
+(True)
+# T4
+(1)
+(-1)
+(False)
