@@ -225,7 +225,14 @@ local function get(this, index)
   return c
 end
 
-local function compare(strA, strB, ignoreCase)
+-- Ordinal: by bytes, giving the difference of the first that differ or else of the lengths, as .NET gives that of the
+-- chars (CompareOrdinal("a", "B") is 31); ignoring case, of the letters upper-cased. Otherwise by the culture's rule, as
+-- .NET's string.Compare, CompareTo, Sort and OrderBy do: letters before their case, then a lower-case letter before its
+-- upper case ("a", "A", "b", "B").
+-- shortcut: the culture's rule is .NET's for ASCII letters and digits only. ICU also puts every symbol before the digits
+-- (here ":" and "~" come after them) and weighs a hyphen lightly, and orders letters from 0x80 up by their own rules
+-- (here by their bytes); revisit if a map sorts such text.
+local function compare(strA, strB, ignoreCase, ordinal)
   if strA == nil then
     if strB == nil then
       return 0
@@ -235,13 +242,48 @@ local function compare(strA, strB, ignoreCase)
     return 1
   end
 
-  if ignoreCase then
-    strA, strB = lower(strA), lower(strB)
+  if ordinal then
+    if ignoreCase then
+      strA, strB = upper(strA), upper(strB)
+    end
+    if strA == strB then
+      return 0
+    end
+    for i = 1, #strA do
+      local a, b = byte(strA, i), byte(strB, i)
+      if b == nil then
+        return #strA - #strB
+      end
+      if a ~= b then
+        return a - b
+      end
+    end
+    return #strA - #strB
   end
 
-  if strA < strB then return -1 end
-  if strA > strB then return 1 end
-  return 0
+  local a, b = lower(strA), lower(strB)
+  if a ~= b then
+    return a < b and -1 or 1
+  end
+  if ignoreCase or strA == strB then
+    return 0
+  end
+  -- At the first letter that differs in case, the upper-case one has the smaller byte and comes after.
+  return strA < strB and 1 or -1
+end
+
+-- CompareOptions.Ordinal and OrdinalIgnoreCase; any other with IgnoreCase (1) ignores case by the culture's rule.
+local function compareOptions(options)
+  local ordinal = options == 1073741824 or options == 268435456
+  return options == 268435456 or (not ordinal and options % 2 ~= 0), ordinal
+end
+
+-- A StringComparison: CurrentCulture to InvariantCultureIgnoreCase are 0 to 3, Ordinal 4, OrdinalIgnoreCase 5.
+local function comparison(ignoreCase)
+  if type(ignoreCase) == "number" then
+    return ignoreCase % 2 ~= 0, ignoreCase >= 4
+  end
+  return ignoreCase, false
 end
 
 local function compareFull(...)
@@ -250,28 +292,36 @@ local function compareFull(...)
     return compare(...)
   elseif n == 3 then
     local strA, strB, ignoreCase = ...
-    if type(ignoreCase) == "number" then
-      ignoreCase = ignoreCase % 2 ~= 0
-    end
-    return compare(strA, strB, ignoreCase)
+    return compare(strA, strB, comparison(ignoreCase))
   elseif n == 4 then
     local strA, strB, ignoreCase, options = ...
+    local ordinal = false
     if type(options) == "number" then
-      ignoreCase = options == 1 or options == 268435456
+      ignoreCase, ordinal = compareOptions(options)
     end
-    return compare(strA, strB, ignoreCase)
+    return compare(strA, strB, ignoreCase, ordinal)
   else
     local strA, indexA, strB, indexB, length, ignoreCase, options = ...
+    local ordinal = false
     if type(ignoreCase) == "number" then
-      ignoreCase = ignoreCase % 2 ~= 0
+      ignoreCase, ordinal = comparison(ignoreCase)
     elseif type(options) == "number" then
-      ignoreCase = options == 1 or options == 268435456
+      ignoreCase, ordinal = compareOptions(options)
     end
     checkIndex(strA, indexA, length)
     checkIndex(strB, indexB, length)
     strA, strB = sub(strA, indexA + 1, indexA +  length), sub(strB, indexB + 1, indexB + length)
-    return compare(strA, strB, ignoreCase) 
+    return compare(strA, strB, ignoreCase, ordinal)
   end
+end
+
+local function compareOrdinal(strA, indexA, strB, indexB, length)
+  if strB == nil and indexB == nil then
+    return compare(strA, indexA, false, true)
+  end
+  checkIndex(strA, indexA, length)
+  checkIndex(strB, indexB, length)
+  return compare(sub(strA, indexA + 1, indexA + length), sub(strB, indexB + 1, indexB + length), false, true)
 end
 
 local function concat(...)
@@ -1034,7 +1084,7 @@ string.get = get
 string.Slice = slice
 string.ToArray = toArray
 string.Compare = compareFull
-string.CompareOrdinal = compareFull
+string.CompareOrdinal = compareOrdinal
 string.Concat = concat
 string.Copy = System.identityFn
 string.Equals = equals
