@@ -251,7 +251,13 @@ namespace CSharpLua {
       ISymbol symbol = semanticModel_.GetSymbolInfo(node).Symbol;
       Contract.Assert(symbol != null);
       if (symbol.Kind == SymbolKind.Method) {
-        return GetMethodNameExpression((IMethodSymbol)symbol, node, false);
+        var methodSymbol = (IMethodSymbol)symbol;
+        // A local function given its type arguments (Pick<int>(1, 2)) is the Lua local its declaration writes, as it is
+        // when they are inferred; it is no member of the type.
+        if (methodSymbol.MethodKind == MethodKind.LocalFunction) {
+          return GetLocalMethodName(methodSymbol, node);
+        }
+        return GetMethodNameExpression(methodSymbol, node, false);
       }
       return GetTypeName(symbol);
     }

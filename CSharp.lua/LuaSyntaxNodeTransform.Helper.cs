@@ -257,6 +257,9 @@ namespace CSharpLua {
 
     private LuaIdentifierNameSyntax GetLocalMethodName(IMethodSymbol symbol, SyntaxNode node) {
       Contract.Assert(symbol.MethodKind == MethodKind.LocalFunction);
+      // A call of a generic local function names it with its type arguments (Pick<int>), which is another symbol than the
+      // declaration's; both must get the one name, or a static one is given a second unique name at the call.
+      symbol = symbol.OriginalDefinition;
       var identifierName = localReservedNames_.GetOrDefault(symbol);
       if (identifierName == null) {
         var localFunctionNode = (LocalFunctionStatementSyntax)symbol.GetDeclaringSyntaxNode();
