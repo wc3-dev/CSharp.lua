@@ -257,6 +257,9 @@ namespace CSharpLua {
 
     private LuaIdentifierNameSyntax GetLocalMethodName(IMethodSymbol symbol, SyntaxNode node) {
       Contract.Assert(symbol.MethodKind == MethodKind.LocalFunction);
+      // A call of a generic local function names it with its type arguments (Pick<int>), which is another symbol than the
+      // declaration's; both must get the one name, or a static one is given a second unique name at the call.
+      symbol = symbol.OriginalDefinition;
       var identifierName = localReservedNames_.GetOrDefault(symbol);
       if (identifierName == null) {
         var localFunctionNode = (LocalFunctionStatementSyntax)symbol.GetDeclaringSyntaxNode();
@@ -1078,12 +1081,16 @@ namespace CSharpLua {
           success = CurTypeDeclaration.TypeDeclaration.AddGenericImport(invocationExpression, newName, argumentTypeNames, generator_.IsAbsoluteFromCode(symbol), out var declare);
           if (declare != null) {
             CheckGenericDeclareTypeArgument(declare, invocationExpression, symbol);
-            bool hasAdd = generator_.AddGenericImportDepend(CurTypeDeclaration.TypeSymbol, symbol.OriginalDefinition as INamedTypeSymbol);
+            var definition = symbol.OriginalDefinition as INamedTypeSymbol;
+            bool hasAdd = generator_.AddGenericImportDepend(CurTypeDeclaration.TypeSymbol, definition);
             if (hasAdd && CurCompilationUnit.IsUsingDeclareConflict(invocationExpression)) {
               declare.IsFromGlobal = true;
               declare.InvocationExpression = new LuaInvocationExpressionSyntax(
                 LuaIdentifierNameSyntax.Global.MemberAccess(invocationExpression.Expression),
                 invocationExpression.ArgumentList.Arguments);
+            } else if (generator_.IsGenericImportDependExists(CurTypeDeclaration.TypeSymbol, definition)) {
+              // The file's local for its namespace may be added after this, by code below (see CheckGenericImportConflicts).
+              pendingGenericDeclares_.Add((CurTypeDeclaration.TypeDeclaration, declare));
             }
             if (declare.IsFromGlobal) {
               CurTypeDeclaration.TypeDeclaration.AddGlobalParameter();
@@ -1094,6 +1101,28 @@ namespace CSharpLua {
           luaExpression = newName;
         }
       }
+    }
+
+    // The generic types a class makes with its own type parameters (Lib.Pair_2(T, ...)), kept in locals of the class it
+    // makes, which a class that inherits it makes while the types are defined: before the file's locals for namespaces
+    // (local Lib) are set, which happens once every type is defined.
+    private readonly List<(LuaTypeDeclarationSyntax TypeDeclaration, GenericUsingDeclare Declare)> pendingGenericDeclares_ = new();
+
+    /// <summary>
+    /// Once the whole file is written and its locals for namespaces are known, a generic type that one of them would name
+    /// is read from the global table instead (out.Lib.Pair_2(T, ...)), as ImportGenericTypeName does for a local that
+    /// already exists when the type is met.
+    /// </summary>
+    private void CheckGenericImportConflicts() {
+      foreach (var (typeDeclaration, declare) in pendingGenericDeclares_) {
+        var invocation = declare.InvocationExpression;
+        if (CurCompilationUnit.IsUsingDeclareConflict(invocation)) {
+          declare.IsFromGlobal = true;
+          declare.InvocationExpression = new LuaInvocationExpressionSyntax(LuaIdentifierNameSyntax.Global.MemberAccess(invocation.Expression), invocation.ArgumentList.Arguments);
+          typeDeclaration.AddGlobalParameter();
+        }
+      }
+      pendingGenericDeclares_.Clear();
     }
 
     private void CheckGenericDeclareTypeArgument(GenericUsingDeclare declare, LuaInvocationExpressionSyntax invocation, ITypeSymbol symbol) {

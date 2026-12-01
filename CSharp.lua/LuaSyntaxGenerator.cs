@@ -803,6 +803,11 @@ namespace CSharpLua {
       return false;
     }
 
+    // Whether definition's types are defined after type (see AddGenericImportDepend).
+    internal bool IsGenericImportDependExists(INamedTypeSymbol definition, INamedTypeSymbol type) {
+      return type != null && genericImportDepends_.GetOrDefault(definition)?.Contains(type) == true;
+    }
+
 
     #region     // member name refactor
 

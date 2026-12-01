@@ -532,6 +532,8 @@ System.luaVersion = version
   System.sl = sl
   System.sr = sr
   System.sar = sar
+  -- C#'s >>> of an int: bit's rshift shifts 32 bits in zeros.
+  System.srl = sr
 
   function System.div(x, y)
     if y == 0 then throw(System.DivideByZeroException(), 1) end
@@ -751,6 +753,15 @@ else
       return x >> y
     end
     return ~(~x >> y)
+  end
+  -- C#'s >>> of an int shifts the low 32 bits in zeros from bit 31, its count mod 32. Only a count of 0 leaves bit 31 set,
+  -- which is the int's sign. In the game's 32-bit Lua the mask is -1 and the sum below never happens.
+  function System.srl(x, y)
+    local v = (x & 0xFFFFFFFF) >> (y & 31)
+    if v > 0x7FFFFFFF then
+      return v - 0x100000000
+    end
+    return v
   end
   function System.div(x, y) if x ~ y < 0 then return -(-x // y) end return x // y end
 
