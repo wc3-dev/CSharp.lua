@@ -1,2 +1,2 @@
-A,B,a,b
+a,A,b,B
 A,B,a,b
