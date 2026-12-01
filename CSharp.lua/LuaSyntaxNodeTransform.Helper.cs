@@ -1483,9 +1483,18 @@ namespace CSharpLua {
                   if (parameter is { RefKind: RefKind.In }) {
                     break;
                   }
+
+                  // A value of a type parameter given to a method of the map's own that only reads its parameter needs no
+                  // copy: where the method keeps or gives back the value, that is a copy site of its own.
+                  if (typeSymbol is ITypeParameterSymbol && parameter != null && IsParameterOnlyRead(parameter.OriginalDefinition)) {
+                    break;
+                  }
                 }
               }
               need = true;
+              break;
+            }
+            case SyntaxKind.ReturnStatement when typeSymbol is ITypeParameterSymbol && IsFreshLocalOnlyRead(value): {
               break;
             }
             case SyntaxKind.AnonymousObjectMemberDeclarator:
@@ -1517,12 +1526,118 @@ namespace CSharpLua {
         }
 
         if (need) {
-          // The type argument is asked too: one that is an interface or object holds a struct by reference, as a box.
           expression = typeSymbol is ITypeParameterSymbol { IsValueType: false } typeParameter
-            ? LuaIdentifierNameSyntax.NullableClone.Invocation(expression, GetTypeName(typeParameter))
+            ? BuildTypeParameterClone(typeParameter, node, expression)
             : BuildValueTypeClone(typeSymbol, expression);
         }
       }
+    }
+
+    // A value of a type parameter that may be a struct: the core copies it when it is a struct and its type argument is one
+    // too (an interface or object as the type argument holds a struct by reference, as a box). Most values are numbers,
+    // strings or objects, so a variable is tested where it stands, and only a struct pays a call:
+    // (type(v) == "table" and v.class == "S") and System.Nullable.clone(v, T) or v. A value that is no plain name, or a
+    // member whose code has a name type that could hide Lua's, keeps the call.
+    private LuaExpressionSyntax BuildTypeParameterClone(ITypeParameterSymbol typeParameter, ExpressionSyntax node, LuaExpressionSyntax expression) {
+      var copy = LuaIdentifierNameSyntax.NullableClone.Invocation(expression, GetTypeName(typeParameter));
+      if (expression is not LuaIdentifierNameSyntax { ValueText: var name } || !SyntaxFacts.IsValidIdentifier(name) || !IsLuaTypeFunctionSeen(node)) {
+        return copy;
+      }
+      var isStruct = new LuaInvocationExpressionSyntax((LuaIdentifierNameSyntax)"type", expression).EqualsEquals(new LuaStringLiteralExpressionSyntax("table"))
+        .And(expression.MemberAccess(LuaIdentifierNameSyntax.Class).EqualsEquals(new LuaStringLiteralExpressionSyntax("S")));
+      return isStruct.Parenthesized().And(copy).Or(expression).Parenthesized();
+    }
+
+    private readonly Dictionary<IParameterSymbol, bool> parameterOnlyRead_ = new(SymbolEqualityComparer.Default);
+
+    // Whether the code of a method, local function or lambda of the map's own only reads a by-value parameter: each use of
+    // it is an argument (not ref, out or in), a value returned, kept or compared, or a member read that is no call and no
+    // assignment. A call of a method on it, a member set, ++, a pattern, a cast and every other use may change the value
+    // (or keep it under another name), so the caller copies it.
+    private bool IsParameterOnlyRead(IParameterSymbol parameter) {
+      // An override, which another body may stand for, is not looked into.
+      if (parameter.RefKind != RefKind.None || parameter.ContainingSymbol is IMethodSymbol { IsVirtual: true } or IMethodSymbol { IsAbstract: true } or IMethodSymbol { IsOverride: true }) {
+        return false;
+      }
+      if (!parameterOnlyRead_.TryGetValue(parameter, out bool onlyRead)) {
+        onlyRead = false;
+        if (parameter.DeclaringSyntaxReferences.Length == 1 && parameter.DeclaringSyntaxReferences[0].GetSyntax() is ParameterSyntax declaration
+          && (declaration.Parent is SimpleLambdaExpressionSyntax ? declaration.Parent : declaration.Parent?.Parent) is { } owner
+          && owner is BaseMethodDeclarationSyntax or LocalFunctionStatementSyntax or LambdaExpressionSyntax) {
+          var model = semanticModel_.SyntaxTree == owner.SyntaxTree ? semanticModel_ : semanticModel_.Compilation.GetSemanticModel(owner.SyntaxTree);
+          onlyRead = owner.DescendantNodes().OfType<IdentifierNameSyntax>()
+            .Where(i => i.Identifier.ValueText == parameter.Name && SymbolEqualityComparer.Default.Equals(model.GetSymbolInfo(i).Symbol, parameter))
+            .All(IsOnlyRead);
+        }
+        parameterOnlyRead_[parameter] = onlyRead;
+      }
+      return onlyRead;
+    }
+
+    // A local returned with no copy: it was given a value no one else holds (a new object, or what a method of the map's
+    // own gives back, which that method copied), is never set again, is only read (see IsOnlyRead) and is not used in a
+    // lambda or local function, so nothing holds it once the method returns.
+    private bool IsFreshLocalOnlyRead(SyntaxNode value) {
+      if (value is not IdentifierNameSyntax identifier || semanticModel_.GetSymbolInfo(identifier).Symbol is not ILocalSymbol local
+        || local.DeclaringSyntaxReferences.Length != 1 || local.DeclaringSyntaxReferences[0].GetSyntax() is not VariableDeclaratorSyntax { Initializer.Value: var initializer }) {
+        return false;
+      }
+      bool isFresh = initializer switch {
+        BaseObjectCreationExpressionSyntax => true,
+        InvocationExpressionSyntax invocation => semanticModel_.GetSymbolInfo(invocation).Symbol is IMethodSymbol { ReturnsByRef: false, ReturnsByRefReadonly: false } method
+          && method.MethodKind is MethodKind.Ordinary or MethodKind.LocalFunction && generator_.IsFromCode(method),
+        _ => false,
+      };
+      if (!isFresh) {
+        return false;
+      }
+      var declarator = (VariableDeclaratorSyntax)local.DeclaringSyntaxReferences[0].GetSyntax();
+      var owner = declarator.Ancestors().FirstOrDefault(i => i is BaseMethodDeclarationSyntax or LocalFunctionStatementSyntax or AnonymousFunctionExpressionSyntax or AccessorDeclarationSyntax);
+      if (owner == null) {
+        return false;
+      }
+      return owner.DescendantNodes().OfType<IdentifierNameSyntax>()
+        .Where(i => i.Identifier.ValueText == local.Name && SymbolEqualityComparer.Default.Equals(semanticModel_.GetSymbolInfo(i).Symbol, local))
+        .All(i => IsOnlyRead(i) && i.Ancestors().FirstOrDefault(a => a is BaseMethodDeclarationSyntax or LocalFunctionStatementSyntax or AnonymousFunctionExpressionSyntax or AccessorDeclarationSyntax) == owner);
+    }
+
+    private static bool IsOnlyRead(ExpressionSyntax use) {
+      while (use.Parent is ParenthesizedExpressionSyntax parenthesized) {
+        use = parenthesized;
+      }
+      switch (use.Parent) {
+        case ArgumentSyntax argument:
+          return argument.RefKindKeyword.IsKind(SyntaxKind.None);
+        case ReturnStatementSyntax or ArrowExpressionClauseSyntax or EqualsValueClauseSyntax or InterpolationSyntax:
+          return true;
+        case AssignmentExpressionSyntax assignment:
+          return assignment.IsKind(SyntaxKind.SimpleAssignmentExpression) && assignment.Right == use;
+        case BinaryExpressionSyntax binary:
+          return binary.Kind() is SyntaxKind.EqualsExpression or SyntaxKind.NotEqualsExpression or SyntaxKind.AddExpression;
+        case MemberAccessExpressionSyntax memberAccess when memberAccess.Expression == use:
+          // A field or property read, not a method called on the value nor a member set or stepped.
+          return memberAccess.Parent switch {
+            InvocationExpressionSyntax invocation when invocation.Expression == memberAccess => false,
+            AssignmentExpressionSyntax assignment when assignment.Left == memberAccess => false,
+            PrefixUnaryExpressionSyntax or PostfixUnaryExpressionSyntax => false,
+            MemberAccessExpressionSyntax or ElementAccessExpressionSyntax => false,
+            ArgumentSyntax argument => argument.RefKindKeyword.IsKind(SyntaxKind.None),
+            _ => true,
+          };
+        default:
+          return false;
+      }
+    }
+
+    // Whether Lua's type is seen where the node is: no member of the type (or of one it is nested in) and no name in the
+    // member's code is called type.
+    private bool IsLuaTypeFunctionSeen(SyntaxNode node) {
+      const string kType = "type";
+      if (IsTypeChunkLocalName(kType)) {
+        return false;
+      }
+      var root = (SyntaxNode)node.FirstAncestorOrSelf<MemberDeclarationSyntax>() ?? node.SyntaxTree.GetRoot();
+      return !root.DescendantTokens().Any(token => token.IsKind(SyntaxKind.IdentifierToken) && token.ValueText == kType);
     }
 
     // A type parameter held to struct may be a number, which has no copy to make; the core's clone gives it back.

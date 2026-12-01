@@ -2746,7 +2746,11 @@ namespace CSharpLua {
     // A call that gives back a type parameter (list.First(), a generic class's Get()) gives the value it holds, not a
     // copy, so it is copied where a variable would be.
     private LuaExpressionSyntax CopyGivenBack(IMethodSymbol symbol, InvocationExpressionSyntax node, LuaExpressionSyntax expression, LuaExpressionSyntax copied) {
-      if (symbol != null && (symbol.ReducedFrom ?? symbol).OriginalDefinition.ReturnType.TypeKind == TypeKind.TypeParameter) {
+      // A method of the map's own that gives back a type parameter of its own copies what it returns (a return is a copy
+      // site), so the call's value is a copy already when the call's type is itself a type parameter.
+      bool isCopiedByCallee = symbol is { ReturnType.TypeKind: TypeKind.TypeParameter, ReturnsByRef: false, ReturnsByRefReadonly: false }
+        && symbol.MethodKind is MethodKind.Ordinary or MethodKind.LocalFunction && generator_.IsFromCode(symbol);
+      if (symbol != null && !isCopiedByCallee && (symbol.ReducedFrom ?? symbol).OriginalDefinition.ReturnType.TypeKind == TypeKind.TypeParameter) {
         var copy = copied;
         CheckValueTypeClone(symbol.ReturnType, node, ref copy);
         if (copy != copied) {

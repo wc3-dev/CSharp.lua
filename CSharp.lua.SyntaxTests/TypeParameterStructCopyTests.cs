@@ -89,6 +89,33 @@ Console.WriteLine(back.N + "" "" + box.N);
 Console.WriteLine(Generic.Stored(new Box()));", Members);
     }
 
+    // The copies the compiler leaves out: a value given to a method that only reads its parameter, and a local made by a
+    // method of the program's own that is returned. Where the method keeps or gives back the value it still copies it.
+    [TestMethod]
+    public void TestACopyLeftOutChangesNothingShared() {
+      SameAsNet.Prints(@"
+var counter = new Counter();
+var back = Reads.Echo(counter);
+back.Bump();
+var kept = Reads.Keep(counter);
+kept.Bump();
+Reads.Held.Bump();
+var made = Reads.Made(counter);
+made.Bump();
+Console.WriteLine(counter.N + "" "" + back.N + "" "" + kept.N + "" "" + Reads.Held.N + "" "" + made.N + "" "" + Reads.ChangesInside(counter) + "" "" + counter.N);", Members + @"
+static class Reads {
+  public static Counter Held;
+  static T Pass<T>(T item) => item;
+  public static T Echo<T>(T item) => Pass(item);
+  public static T Keep<T>(T item) { Store(item); return item; }
+  static void Store<T>(T item) { Held = (Counter)(object)item; }
+  public static T Made<T>(T item) { var copy = Pass(item); return copy; }
+  static int Bump<T>(T item) where T : IBump { item.Bump(); return item.Value; }
+  public static int ChangesInside<T>(T item) where T : IBump => Bump(item) + Bump(item);
+}
+");
+    }
+
     // A struct held as an interface is a box, which a type parameter of the interface shares.
     [TestMethod]
     public void TestABoxedStructGivenAsATypeParameterIsShared() {
