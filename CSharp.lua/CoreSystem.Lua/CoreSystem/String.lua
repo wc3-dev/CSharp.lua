@@ -418,11 +418,10 @@ local function joinEnumerable(separator, values)
   local T = values.__genericT__
   local t = {}
   local len = 1
+  -- A null item is "", with its separators, as in .NET ("a,,b").
   for _, v in System.each(values) do
-    if v ~= nil then
-      t[len] = toString(v, T)
-      len = len + 1
-    end
+    t[len] = v ~= nil and toString(v, T) or ""
+    len = len + 1
   end
   return tconcat(t, separator)
 end
@@ -439,20 +438,16 @@ local function joinParams(separator, ...)
     if System.isArrayLike(values) then
       for i = 0, #values - 1 do
         local v = values:get(i)
-        if v ~= nil then
-          t[len] = toString(v)
-          len = len + 1
-        end
+        t[len] = v ~= nil and toString(v) or ""
+        len = len + 1
       end
       return tconcat(t, separator)
     end
   end
   for i = 1, n do
     local v = select(i, ...)
-    if v ~= nil then
-      t[len] = toString(v)
-      len = len + 1
-    end
+    t[len] = v ~= nil and toString(v) or ""
+    len = len + 1
   end
   return tconcat(t, separator)
 end
@@ -467,17 +462,13 @@ local function join(separator, value, startIndex, count)
     checkIndex(value, startIndex, count)
     for i = startIndex + 1, startIndex + count do
       local v = value[i]
-      if v ~= System.null then
-        t[len] = v
-        len = len + 1
-      end
+      t[len] = (v ~= nil and v ~= System.null) and v or ""
+      len = len + 1
     end
   else
     for _, v in System.each(value) do
-      if v ~= nil then
-        t[len] = v
-        len = len + 1
-      end
+      t[len] = v ~= nil and v or ""
+      len = len + 1
     end
   end
   return tconcat(t, separator)
