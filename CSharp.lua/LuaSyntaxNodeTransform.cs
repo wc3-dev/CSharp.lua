@@ -2432,18 +2432,24 @@ namespace CSharpLua {
       return memberAccessExpression.Expression;
     }
 
-    private List<Func<LuaExpressionSyntax>> FillCodeTemplateInvocationArguments(IMethodSymbol symbol, ArgumentListSyntax argumentList, List<Func<LuaExpressionSyntax>> argumentExpressions) {
+    private List<Func<LuaExpressionSyntax>> FillCodeTemplateInvocationArguments(IMethodSymbol symbol, ArgumentListSyntax argumentList, List<Func<LuaExpressionSyntax>> argumentExpressions, WrittenOrderArguments writtenOrder = null) {
       argumentExpressions ??= new List<Func<LuaExpressionSyntax>>();
       foreach (var argument in argumentList.Arguments) {
+        Func<LuaExpressionSyntax> expression = () => VisitExpression(argument.Expression);
+        if (writtenOrder != null && !IsSteadyArgument(argument.Expression, argumentList)) {
+          // Run here, in the order written, rather than where the template puts it.
+          var temp = writtenOrder.Hold(GetTempIdentifier(), expression());
+          expression = () => temp;
+        }
         if (argument.NameColon != null) {
           string name = argument.NameColon.Name.Identifier.ValueText;
           int index = symbol.Parameters.IndexOf(i => i.Name == name);
           if (index == -1) {
             throw new InvalidOperationException();
           }
-          argumentExpressions.AddAt(index, () => VisitExpression(argument.Expression));
+          argumentExpressions.AddAt(index, expression);
         } else {
-          argumentExpressions.Add(() => VisitExpression(argument.Expression));
+          argumentExpressions.Add(expression);
         }
       }
 
@@ -2472,9 +2478,19 @@ namespace CSharpLua {
         if (codeTemplate != null) {
           var argumentExpressions = new List<Func<LuaExpressionSyntax>>();
           var memberAccessExpression = node.Expression as MemberAccessExpressionSyntax;
+          // A template's ref and out arguments are read again after it (see below), so such a call keeps the order of
+          // the parameters.
+          var writtenOrder = !node.ArgumentList.Arguments.Any(i => i.RefKindKeyword.IsOutOrRef()) && IsRunOutOfWrittenOrder(node.ArgumentList.Arguments, symbol.Parameters)
+            ? new WrittenOrderArguments()
+            : null;
+          bool isHoldReceiver = writtenOrder != null && memberAccessExpression != null && !IsSteadyReceiver(memberAccessExpression.Expression, node.ArgumentList);
+          LuaIdentifierNameSyntax receiverTemp = null;
           if (symbol.IsExtensionMethod) {
             if (symbol.ReducedFrom != null) {
-              if (memberAccessExpression != null) {
+              if (isHoldReceiver) {
+                var temp = writtenOrder.Hold(GetTempIdentifier(), memberAccessExpression.Expression.AcceptExpression(this));
+                argumentExpressions.Add(() => temp);
+              } else if (memberAccessExpression != null) {
                 argumentExpressions.Add(() => memberAccessExpression.Expression.AcceptExpression(this));
               } else {
                 Contract.Assert(kind == SyntaxKind.MemberBindingExpression);
@@ -2484,6 +2500,9 @@ namespace CSharpLua {
             if (symbol.ContainingType.IsSystemLinqEnumerable()) {
               CurCompilationUnit.ImportLinq();
             }
+          } else if (isHoldReceiver) {
+            // The template's {this}.
+            receiverTemp = writtenOrder.Hold(GetTempIdentifier(), BuildMemberAccessTargetExpression(memberAccessExpression.Expression));
           }
 #if false
           else if (!symbol.IsStatic) {
@@ -2496,13 +2515,14 @@ namespace CSharpLua {
           }
 #endif
 
-          FillCodeTemplateInvocationArguments(symbol, node.ArgumentList, argumentExpressions);
-          var invocationExpression = InternalBuildCodeTemplateExpression(
+          FillCodeTemplateInvocationArguments(symbol, node.ArgumentList, argumentExpressions, writtenOrder);
+          LuaExpressionSyntax invocationExpression = InternalBuildCodeTemplateExpression(
             codeTemplate,
             memberAccessExpression?.Expression,
             argumentExpressions,
             symbol.TypeArguments,
-            kind == SyntaxKind.MemberBindingExpression ? conditionalTemps_.Peek() : null);
+            kind == SyntaxKind.MemberBindingExpression ? conditionalTemps_.Peek() : receiverTemp);
+          invocationExpression = WrapInWrittenOrder(writtenOrder, invocationExpression, node);
 
           var refOrOuts = node.ArgumentList.Arguments.Where(i => i.RefKindKeyword.IsOutOrRef());
           if (refOrOuts.Any()) {
@@ -2520,11 +2540,11 @@ namespace CSharpLua {
       return null;
     }
 
-    private List<LuaExpressionSyntax> BuildInvocationArguments(IMethodSymbol symbol, InvocationExpressionSyntax node, out List<RefOrOutArgument> refOrOutArguments) {
+    private List<LuaExpressionSyntax> BuildInvocationArguments(IMethodSymbol symbol, InvocationExpressionSyntax node, out List<RefOrOutArgument> refOrOutArguments, WrittenOrderArguments writtenOrder = null) {
       refOrOutArguments = new List<RefOrOutArgument>();
       List<LuaExpressionSyntax> arguments;
       if (symbol != null) {
-        arguments = BuildArgumentList(symbol, symbol.Parameters, node.ArgumentList, refOrOutArguments);
+        arguments = BuildArgumentList(symbol, symbol.Parameters, node.ArgumentList, refOrOutArguments, writtenOrder);
         bool ignoreGeneric = generator_.XmlMetaProvider.IsMethodIgnoreGeneric(symbol);
         if (!ignoreGeneric) {
           if (symbol.MethodKind == MethodKind.DelegateInvoke) {
@@ -2628,12 +2648,16 @@ namespace CSharpLua {
         }
       }
 
-      var arguments = BuildInvocationArguments(symbol, node, out var refOrOutArguments);
+      var writtenOrder = new WrittenOrderArguments();
+      var arguments = BuildInvocationArguments(symbol, node, out var refOrOutArguments, writtenOrder);
       var expression = node.Expression.AcceptExpression(this);
       var invocation = CheckInvocationExpression(symbol, expression);
       invocation.AddArguments(arguments);
       LuaExpressionSyntax resultExpression = invocation;
-      if (symbol != null && symbol.HasAggressiveInliningAttribute()) {
+      if (!writtenOrder.IsEmpty) {
+        HoldReceiver(node, expression, invocation, writtenOrder);
+        resultExpression = WrapInWrittenOrder(writtenOrder, invocation, node);
+      } else if (symbol != null && symbol.HasAggressiveInliningAttribute()) {
         if (InliningInvocationExpression(node, symbol, invocation, out var inlineExpression)) {
           resultExpression = inlineExpression;
         }
@@ -2642,6 +2666,22 @@ namespace CSharpLua {
         resultExpression = BuildInvokeRefOrOut(node, resultExpression, refOrOutArguments);
       }
       return CopyGivenBack(symbol, node, resultExpression, resultExpression);
+    }
+
+    // C# runs what stands before a call's dot before the arguments: when arguments are run ahead of the call, it is run
+    // ahead of them. It stands either before the Lua call's dot or colon (obj:M(a)) or as the call's first argument
+    // (an extension method's, a private method's, a basic type's).
+    private void HoldReceiver(InvocationExpressionSyntax node, LuaExpressionSyntax expression, LuaInvocationExpressionSyntax invocation, WrittenOrderArguments writtenOrder) {
+      if (node.Expression is not MemberAccessExpressionSyntax memberAccess || IsSteadyReceiver(memberAccess.Expression, node.ArgumentList)
+        || expression is not LuaMemberAccessExpressionSyntax luaMemberAccess) {
+        return;
+      }
+      var receiver = luaMemberAccess.Expression;
+      if (invocation.Expression == luaMemberAccess) {
+        luaMemberAccess.UpdateExpression(writtenOrder.HoldFirst(GetTempIdentifier(), receiver));
+      } else if (invocation.Arguments.Count > 0 && invocation.Arguments[0] == receiver) {
+        invocation.Arguments[0] = writtenOrder.HoldFirst(GetTempIdentifier(), receiver);
+      }
     }
 
     // A call that gives back a type parameter (list.First(), a generic class's Get()) gives the value it holds, not a
@@ -3654,7 +3694,7 @@ namespace CSharpLua {
       return node.Right.Accept(this);
     }
 
-    private void FillInvocationArgument(List<LuaExpressionSyntax> arguments, ArgumentSyntax node, ImmutableArray<IParameterSymbol> parameters, List<RefOrOutArgument> refOrOutArguments) {
+    private void FillInvocationArgument(List<LuaExpressionSyntax> arguments, ArgumentSyntax node, ImmutableArray<IParameterSymbol> parameters, List<RefOrOutArgument> refOrOutArguments, WrittenOrderArguments writtenOrder = null) {
       var expression = node.Expression.AcceptExpression(this);
       Contract.Assert(expression != null);
       if (node.RefKindKeyword.IsKind(SyntaxKind.RefKeyword)) {
@@ -3664,6 +3704,9 @@ namespace CSharpLua {
         expression = LuaIdentifierNameSyntax.Nil;
       } else {
         CheckConversion(node.Expression, ref expression);
+      }
+      if (writtenOrder != null && !node.RefKindKeyword.IsKind(SyntaxKind.OutKeyword) && !IsSteadyArgument(node.Expression, node.Parent)) {
+        expression = writtenOrder.Hold(GetTempIdentifier(), expression);
       }
       if (node.NameColon != null) {
         string name = node.NameColon.Name.Identifier.ValueText;
@@ -3677,15 +3720,178 @@ namespace CSharpLua {
       }
     }
 
-    private List<LuaExpressionSyntax> BuildArgumentList(ISymbol symbol, ImmutableArray<IParameterSymbol> parameters, BaseArgumentListSyntax node, List<RefOrOutArgument> refOrOutArguments = null) {
+    /// <param name="writtenOrder">
+    /// Where the caller can run arguments ahead of the call (see <see cref="WrittenOrderArguments"/>): when the arguments
+    /// must be run in the order written, those that can do something are given temps there and the list holds the temps.
+    /// </param>
+    private List<LuaExpressionSyntax> BuildArgumentList(ISymbol symbol, ImmutableArray<IParameterSymbol> parameters, BaseArgumentListSyntax node, List<RefOrOutArgument> refOrOutArguments = null, WrittenOrderArguments writtenOrder = null) {
       Contract.Assert(node != null);
+      if (writtenOrder != null && !IsRunOutOfWrittenOrder(node.Arguments, parameters)) {
+        writtenOrder = null;
+      }
       List<LuaExpressionSyntax> arguments = new List<LuaExpressionSyntax>();
-      foreach (var argument in node.Arguments) {
-        FillInvocationArgument(arguments, argument, parameters, refOrOutArguments);
+      List<int> refOrOutOrdinals = null;
+      for (int i = 0; i < node.Arguments.Count; ++i) {
+        var argument = node.Arguments[i];
+        int refOrOutCount = refOrOutArguments?.Count ?? 0;
+        FillInvocationArgument(arguments, argument, parameters, refOrOutArguments, writtenOrder);
+        if (refOrOutArguments != null && refOrOutArguments.Count > refOrOutCount) {
+          (refOrOutOrdinals ??= new List<int>()).Add(GetArgumentOrdinal(argument, i, parameters));
+        }
+      }
+      // The Lua function gives the values of its ref and out parameters back in the order of the parameters, whatever
+      // order the call names them in.
+      if (refOrOutOrdinals is { Count: > 1 }) {
+        int start = refOrOutArguments.Count - refOrOutOrdinals.Count;
+        var sorted = refOrOutArguments.Skip(start).Zip(refOrOutOrdinals, (argument, ordinal) => (argument, ordinal)).OrderBy(i => i.ordinal).Select(i => i.argument).ToList();
+        refOrOutArguments.RemoveRange(start, sorted.Count);
+        refOrOutArguments.AddRange(sorted);
       }
       CheckTextArguments(symbol, node, arguments);
       CheckInvocationDefaultArguments(symbol, parameters, arguments, node);
       return arguments;
+    }
+
+    /// <summary>
+    /// The arguments of one call that C# runs in the order written while the Lua call takes them in the order of the
+    /// parameters: each is run into a temp, in the order written, by a function that makes the call, as in
+    /// (function (default, extern) return F(extern, default) end)(Next("b"), Next("a")). Being a call itself, the function
+    /// keeps its place in any expression (a condition, an operand of and, a lambda's body, a field's initializer).
+    /// </summary>
+    private sealed class WrittenOrderArguments {
+      public readonly List<LuaIdentifierNameSyntax> Temps = new();
+      public readonly List<LuaExpressionSyntax> Values = new();
+
+      public bool IsEmpty => Temps.Count == 0;
+
+      public LuaIdentifierNameSyntax Hold(LuaIdentifierNameSyntax temp, LuaExpressionSyntax value) {
+        Temps.Add(temp);
+        Values.Add(value);
+        return temp;
+      }
+
+      // What stands before the dot is run before the arguments.
+      public LuaIdentifierNameSyntax HoldFirst(LuaIdentifierNameSyntax temp, LuaExpressionSyntax value) {
+        Temps.Insert(0, temp);
+        Values.Insert(0, value);
+        return temp;
+      }
+
+      public LuaExpressionSyntax Wrap(LuaExpressionSyntax call) {
+        if (IsEmpty) {
+          return call;
+        }
+        var function = new LuaFunctionExpressionSyntax();
+        function.AddParameters(Temps);
+        function.AddStatement(new LuaReturnStatementSyntax(call));
+        return new LuaInvocationExpressionSyntax(new LuaParenthesizedExpressionSyntax(function), Values);
+      }
+    }
+
+    // The parameter an argument is given to: the one it names, else the one at its place (the params one past the end).
+    private static int GetArgumentOrdinal(ArgumentSyntax argument, int position, ImmutableArray<IParameterSymbol> parameters) {
+      if (argument.NameColon != null) {
+        string name = argument.NameColon.Name.Identifier.ValueText;
+        return parameters.IndexOf(i => i.Name == name);
+      }
+      return Math.Min(position, parameters.Length - 1);
+    }
+
+    /// <summary>
+    /// Whether named arguments are written out of the order of their parameters and two or more of them can do something
+    /// or be changed by another, so that the Lua, which runs them in the order of the parameters, would differ. A constant,
+    /// a literal, this, a lambda, and a local or parameter that no argument of the call and no lambda or local function
+    /// writes, cannot; with no more than one other argument the call is written as it always was.
+    /// </summary>
+    private bool IsRunOutOfWrittenOrder(SeparatedSyntaxList<ArgumentSyntax> arguments, ImmutableArray<IParameterSymbol> parameters) {
+      if (parameters.IsEmpty || !arguments.Any(i => i.NameColon != null)) {
+        return false;
+      }
+      int last = -1;
+      bool isInOrder = true;
+      for (int i = 0; i < arguments.Count; ++i) {
+        int ordinal = GetArgumentOrdinal(arguments[i], i, parameters);
+        if (ordinal < last) {
+          isInOrder = false;
+          break;
+        }
+        last = ordinal;
+      }
+      if (isInOrder) {
+        return false;
+      }
+      return arguments.Count(i => !i.RefKindKeyword.IsKind(SyntaxKind.OutKeyword) && !IsSteadyArgument(i.Expression, i.Parent)) > 1;
+    }
+
+    /// <summary>
+    /// Whether <paramref name="expression"/>, an argument of <paramref name="argumentList"/>, gives the same value whether
+    /// it is run before or after the call's other arguments, and does nothing itself.
+    /// </summary>
+    private bool IsSteadyArgument(ExpressionSyntax expression, SyntaxNode argumentList) {
+      expression = WithoutParentheses(expression);
+      if (semanticModel_.GetConstantValue(expression).HasValue) {
+        return true;
+      }
+      switch (expression) {
+        case LiteralExpressionSyntax:
+        case DefaultExpressionSyntax:
+        case TypeOfExpressionSyntax:
+        case ThisExpressionSyntax:
+        case BaseExpressionSyntax:
+        case AnonymousFunctionExpressionSyntax:
+          return true;
+        case IdentifierNameSyntax name: {
+          var symbol = semanticModel_.GetSymbolInfo(name).Symbol;
+          bool isPlain = symbol is ILocalSymbol { IsRef: false } or IParameterSymbol { RefKind: RefKind.None };
+          if (!isPlain) {
+            return false;
+          }
+          var member = argumentList.Ancestors().FirstOrDefault(i => i is MemberDeclarationSyntax and not GlobalStatementSyntax) ?? argumentList.SyntaxTree.GetRoot();
+          var functions = member.DescendantNodes().Where(i => i is AnonymousFunctionExpressionSyntax or LocalFunctionStatementSyntax);
+          return !IsWrittenIn(argumentList, symbol) && !functions.Any(i => IsWrittenIn(i, symbol));
+        }
+        default:
+          return false;
+      }
+    }
+
+    private static ExpressionSyntax WithoutParentheses(ExpressionSyntax expression) {
+      while (expression is ParenthesizedExpressionSyntax parenthesized) {
+        expression = parenthesized.Expression;
+      }
+      return expression;
+    }
+
+    // Whether something within node assigns symbol, steps it (++, --) or passes it by ref or out.
+    private bool IsWrittenIn(SyntaxNode node, ISymbol symbol) {
+      bool IsSymbol(ExpressionSyntax expression) => SymbolEqualityComparer.Default.Equals(semanticModel_.GetSymbolInfo(WithoutParentheses(expression)).Symbol, symbol);
+      foreach (var descendant in node.DescendantNodes()) {
+        switch (descendant) {
+          case AssignmentExpressionSyntax assignment when IsSymbol(assignment.Left):
+          case PrefixUnaryExpressionSyntax { RawKind: (int)SyntaxKind.PreIncrementExpression or (int)SyntaxKind.PreDecrementExpression } prefix when IsSymbol(prefix.Operand):
+          case PostfixUnaryExpressionSyntax { RawKind: (int)SyntaxKind.PostIncrementExpression or (int)SyntaxKind.PostDecrementExpression } postfix when IsSymbol(postfix.Operand):
+          case ArgumentSyntax argument when argument.RefKindKeyword.IsOutOrRef() && IsSymbol(argument.Expression):
+            return true;
+        }
+      }
+      return false;
+    }
+
+    // A call written as a function called in place starts with a bracket, which Lua would read as a call of what ends the
+    // statement before it.
+    private LuaExpressionSyntax WrapInWrittenOrder(WrittenOrderArguments writtenOrder, LuaExpressionSyntax call, ExpressionSyntax node) {
+      if (writtenOrder == null || writtenOrder.IsEmpty) {
+        return call;
+      }
+      CheckPrevIsInvokeStatement(node);
+      return writtenOrder.Wrap(call);
+    }
+
+    // An argument run ahead of the call needs what stands before the call's dot run ahead of it too, when that can do
+    // something or be changed by the argument.
+    private bool IsSteadyReceiver(ExpressionSyntax receiver, SyntaxNode argumentList) {
+      var symbol = semanticModel_.GetSymbolInfo(receiver).Symbol;
+      return symbol is ITypeSymbol or INamespaceSymbol || IsSteadyArgument(receiver, argumentList);
     }
 
     // A char or an enum given as an object to a method that writes it as text: in Lua both are numbers, and an object keeps

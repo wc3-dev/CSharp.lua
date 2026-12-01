@@ -35,12 +35,14 @@ namespace CSharpLua {
       var invokeExpression = BuildObjectCreationInvocation(symbol, expression);
       if (node.ArgumentList != null) {
         var refOrOutArguments = new List<RefOrOutArgument>();
-        var arguments = BuildArgumentList(symbol, symbol.Parameters, node.ArgumentList, refOrOutArguments);
+        var writtenOrder = new WrittenOrderArguments();
+        var arguments = BuildArgumentList(symbol, symbol.Parameters, node.ArgumentList, refOrOutArguments, writtenOrder);
         TryRemoveNilArgumentsAtTail(symbol, arguments);
         invokeExpression.AddArguments(arguments);
+        var invocation = WrapInWrittenOrder(writtenOrder, invokeExpression, node);
         creationExpression = refOrOutArguments.Count > 0
-          ? BuildInvokeRefOrOut(node, invokeExpression, refOrOutArguments)
-          : invokeExpression;
+          ? BuildInvokeRefOrOut(node, invocation, refOrOutArguments)
+          : invocation;
       } else {
         creationExpression = invokeExpression;
       }
@@ -521,13 +523,22 @@ namespace CSharpLua {
         if (otherCtorInvoke != null) {
           otherCtorInvoke.AddArgument(LuaIdentifierNameSyntax.This);
           var refOrOutArguments = new List<RefOrOutArgument>();
-          var arguments = BuildArgumentList(initializerSymbol, initializerSymbol.Parameters, node.Initializer.ArgumentList, refOrOutArguments);
+          var writtenOrder = new WrittenOrderArguments();
+          var arguments = BuildArgumentList(initializerSymbol, initializerSymbol.Parameters, node.Initializer.ArgumentList, refOrOutArguments, writtenOrder);
           TryRemoveNilArgumentsAtTail(initializerSymbol, arguments);
           otherCtorInvoke.AddArguments(arguments);
+          var invocation = writtenOrder.Wrap(otherCtorInvoke);
+          if (!writtenOrder.IsEmpty) {
+            // It starts with a bracket (see WrapInWrittenOrder).
+            var prev = function.Body.Statements.FindLast(i => !i.IsNoCode());
+            if (prev != null) {
+              prev.ForceSemicolon = true;
+            }
+          }
           if (refOrOutArguments.Count == 0) {
-            function.AddStatement(otherCtorInvoke);
+            function.AddStatement(invocation);
           } else {
-            var newExpression = BuildInvokeRefOrOut(node.Initializer, otherCtorInvoke, refOrOutArguments);
+            var newExpression = BuildInvokeRefOrOut(node.Initializer, invocation, refOrOutArguments);
             function.AddStatement(newExpression);
           }
         }
