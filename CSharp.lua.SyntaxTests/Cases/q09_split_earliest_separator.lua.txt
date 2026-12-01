@@ -1,5 +1,5 @@
 # T1
-3:[a,b][c][d]
+4:[a][b][c][d]
 4:[a][b][c][d]
 # T2
 2:[a][Yb]
@@ -7,4 +7,4 @@
 4:[one][][two][three]
 # T3
 3:[a][b][c]
-EX Exception
+2:[a][b]

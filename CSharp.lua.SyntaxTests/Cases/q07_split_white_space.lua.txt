@@ -1,13 +1,13 @@
 # T1
-EX NullReferenceException
+3:[a][b][c]
 # T2
-EX Exception
-EX NullReferenceException
+3:[a][b][c]
+3:[a][b][c]
 # T3
-EX Exception
-EX Exception
-EX NullReferenceException
+1:[a b	c]
+3:[a][b][c]
+3:[a][b][c]
 # T4
-EX Exception
-EX Exception
-EX NullReferenceException
+2:[a][b]
+2:[a][b c]
+3:[a][b][c]

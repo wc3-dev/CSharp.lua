@@ -488,11 +488,6 @@ local function compareToObj(this, v)
   return compare(this, v)
 end
 
--- Every character Lua's patterns give a meaning to: a separator "--" was a lazy repeat, which matches nothing forever.
-local function escape(s)
-  return gsub(s, "([%^%$%(%)%%%.%[%]%*%+%-%?])", "%%%1")
-end
-
 local function contains(this, value, comparisonType)
   if value == nil then throw(ArgumentNullException("value")) end
   if type(value) == "number" then
@@ -728,76 +723,138 @@ local function remove(this, startIndex, count)
   return sub(this, 1, startIndex) .. sub(this, startIndex + 1 + count)
 end
 
-local function replace(this, a, b)
-  if type(a) == "number" then
-    a, b = char(a), char(b)
-  end
-  -- A % in gsub's replacement names a capture.
-  return (gsub(this, escape(a), (gsub(b or "", "%%", "%%%%"))))
-end
-
-local function findAny(s, strings, startIndex)
-  local findBegin, findEnd
-  for i = 1, #strings do
-    local posBegin, posEnd = find(s, escape(strings[i]), startIndex)
-    if posBegin then
-      if not findBegin or posBegin < findBegin then
-        findBegin, findEnd = posBegin, posEnd
-      else
-        break
-      end
-    end
-  end
-  return findBegin, findEnd
-end
-
-local function split(this, strings, count, options)
-  local t = {}
-  local find = find
-  if type(strings) == "table" then
-    if #strings == 0 then
-      return t
-    end
-
-    if type(strings[1]) == "string" then
-      find = findAny
-    else
-      strings = char(unpack(strings))
-      strings = escape(strings)
-      strings = "[" .. strings .. "]"
-    end
-  elseif type(strings) == "string" then
-    strings = escape(strings)
+-- (char, char), or (string, string) with a StringComparison or with ignoreCase and a CultureInfo; a null newValue
+-- removes oldValue.
+local function replace(this, oldValue, newValue, comparison)
+  if type(oldValue) == "number" then
+    oldValue, newValue = charText(oldValue), charText(newValue)
   else
-    strings = char(strings)
-    strings = escape(strings)
+    if oldValue == nil then throw(ArgumentNullException("oldValue")) end
+    if oldValue == "" then throw(ArgumentException("String cannot be of zero length.", "oldValue")) end
+    if newValue == nil then newValue = "" end
   end
-
-  local len = 1
-  local startIndex = 1
+  local s = this
+  if ignoresCase(comparison) then
+    s, oldValue = lower(this), lower(oldValue)
+  end
+  local t, count, start = {}, 0, 1
   while true do
-    local posBegin, posEnd = find(this, strings, startIndex)
-    posBegin = posBegin or 0
-    local subStr = sub(this, startIndex, posBegin -1)
-    if options ~= 1 or #subStr > 0 then
-      t[len] = subStr
-      len = len + 1
-      if count then
-        count = count -1
-        if count == 0 then
-          if posBegin ~= 0 then
-            t[len - 1] = sub(this, startIndex)
-          end
-          break
-        end
+    local i = find(s, oldValue, start, true)
+    if not i then break end
+    t[count + 1] = sub(this, start, i - 1)
+    t[count + 2] = newValue
+    count = count + 2
+    start = i + #oldValue
+  end
+  if count == 0 then
+    return this
+  end
+  t[count + 1] = sub(this, start)
+  return tconcat(t)
+end
+
+-- The index in texts of the separator that comes first in s from init; at one place, the first in texts. found keeps
+-- where each was found last, so a separator is looked for again only once that place is passed; false is none left.
+local function nextSeparator(s, texts, found, init)
+  local first
+  for k = 1, #texts do
+    local i = found[k]
+    if i ~= false and (i == nil or i < init) then
+      i = find(s, texts[k], init, true) or false
+      found[k] = i
+    end
+    if i and (first == nil or i < found[first]) then
+      first = k
+    end
+  end
+  return first
+end
+
+-- Adds this from i to j to the entries, trimmed of white space by option 2, and not when it is empty by option 1.
+local function addEntry(t, this, i, j, options)
+  if options >= 2 then
+    i = skipStart(this, i, j, whiteSpace)
+    j = skipEnd(this, i, j, whiteSpace)
+  end
+  if j >= i or options % 2 == 0 then
+    t[#t + 1] = sub(this, i, j)
+  end
+end
+
+-- Split as .NET does it, at each of texts (none splits nothing), into count entries at most.
+local function splitAt(this, texts, count, options)
+  count = count or 0x7FFFFFFF
+  options = options or 0
+  if count < 0 then throw(ArgumentOutOfRangeException("count")) end
+  if options < 0 or options > 3 then throw(ArgumentException("Value of flags is invalid.", "options")) end
+  local t = {}
+  local len = #this
+  if count <= 1 or len == 0 or #texts == 0 then
+    if count ~= 0 then
+      addEntry(t, this, 1, len, options)
+    end
+    return System.arrayFromTable(t, String)
+  end
+  local found, start = {}, 1
+  while #t < count - 1 do
+    local k = nextSeparator(this, texts, found, start)
+    if not k then break end
+    addEntry(t, this, start, found[k] - 1, options)
+    start = found[k] + #texts[k]
+  end
+  -- The last entry is the rest of this; empty entries before it are skipped when they would be dropped.
+  if #t == count - 1 and options % 2 == 1 then
+    while true do
+      local k = nextSeparator(this, texts, found, start)
+      if not k then break end
+      local i = start
+      if options >= 2 then
+        i = skipStart(this, i, found[k] - 1, whiteSpace)
+      end
+      if i < found[k] then break end
+      start = found[k] + #texts[k]
+    end
+  end
+  addEntry(t, this, start, len, options)
+  return System.arrayFromTable(t, String)
+end
+
+-- Split(params char[]) with chars written out, which come one by one, or with a char[] (its null is nil); Split(char[]
+-- or string[], [count,] options); or Split(ReadOnlySpan<char>), a span over a string being the string. No separator,
+-- or an empty set, is white space; a null or "" in a string[] is left out.
+local function split(this, separator, ...)
+  if type(separator) == "number" then
+    return splitAt(this, charTexts(separator, ...))
+  end
+  local count, options = ...
+  local texts
+  if type(separator) == "table" and separator:getLength() > 0 then
+    texts = {}
+    for i = 0, separator:getLength() - 1 do
+      local v = separator:get(i)
+      if type(v) == "number" then
+        texts[#texts + 1] = charText(v)
+      elseif v ~= nil and v ~= "" then
+        texts[#texts + 1] = v
       end
     end
-    if posBegin == 0 then
-      break
-    end
-    startIndex = posEnd + 1
+  else
+    texts = charTexts(separator)
   end
-  return System.arrayFromTable(t, String)
+  return splitAt(this, texts, count, options)
+end
+
+-- Split(string, [count,] options): a null or "" separator splits nothing (System.xml).
+local function splitByText(this, separator, count, options)
+  if separator == nil or separator == "" then
+    return splitAt(this, {}, count, options)
+  end
+  return splitAt(this, { separator }, count, options)
+end
+
+-- Split(char, [count,] options) (System.xml).
+local function splitByChar(this, separator, count, options)
+  return splitAt(this, { charText(separator) }, count, options)
 end
 
 local function startsWith(this, prefix, comparison)
@@ -1005,6 +1062,8 @@ string.Remove = remove
 string.Replace = replace
 string.ReplaceLineEndings = replaceLineEndings
 string.Split = split
+string.SplitByChar = splitByChar
+string.SplitByText = splitByText
 string.StartsWith = startsWith
 string.Substring = substring
 string.ToCharArray = toCharArray

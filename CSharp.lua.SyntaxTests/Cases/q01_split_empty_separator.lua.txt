@@ -1,2 +1,2 @@
 # T1
-EX String
+1:[abc]

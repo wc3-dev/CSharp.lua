@@ -1,12 +1,12 @@
 # T1
-EX NullReferenceException
+3:[a][b][c]
 # T2
-2:[ a ][ b ]
+2:[a][b]
 (a)
 (axx)
 (xxa)
 # T3
-1:[a,b;c]
-EX String
+3:[a][b][c]
+2:[a][b]
 (a)
 (a)

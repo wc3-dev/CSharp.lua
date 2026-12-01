@@ -1,12 +1,12 @@
 # T1
-3:[a][b][c]
-3:[a][b][c]
-3:[a][b][c]
-3:[a][b][c]
+0:
+0:
+0:
+0:
 # T2
-3:[a][b][c]
-3:[a][b][c]
-3:[a][b][c]
+EX ArgumentOutOfRangeException
+EX ArgumentOutOfRangeException
+EX ArgumentOutOfRangeException
 # T3
 1:[a,b,c]
 1:[a]
