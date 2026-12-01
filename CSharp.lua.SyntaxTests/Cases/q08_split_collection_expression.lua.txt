@@ -2,11 +2,11 @@
 EX NullReferenceException
 # T2
 2:[ a ][ b ]
-(xxaxx)
-EX Exception
-EX Exception
+(a)
+(axx)
+(xxa)
 # T3
 1:[a,b;c]
 EX String
-EX Exception
-EX Exception
+(a)
+(a)

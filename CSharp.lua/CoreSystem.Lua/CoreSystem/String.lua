@@ -95,6 +95,99 @@ local function utf8(decimal)
   return tconcat(charbytes)
 end
 
+-- A char as text: its UTF-8 bytes.
+local function charText(c)
+  if c < 128 then return char(c) end
+  return utf8(c)
+end
+
+-- The white space of Trim() and Split(): space, tab, line feed, vertical tab, form feed and carriage return.
+local whiteSpace = { " ", "\t", "\n", "\v", "\f", "\r" }
+
+-- The texts of a set of chars: a char[] or a span of chars (a table), or a span over a string (a string, whose bytes
+-- are the chars).
+local function charsOf(chars)
+  local texts = {}
+  if type(chars) == "string" then
+    for i = 1, #chars do
+      texts[i] = sub(chars, i, i)
+    end
+  else
+    for i = 0, chars:getLength() - 1 do
+      texts[i + 1] = charText(chars:get(i))
+    end
+  end
+  return texts
+end
+
+-- The texts of the chars Trim or Split was given: a char or chars written out, a set (see charsOf), or none; an
+-- empty set or none is white space.
+local function charTexts(chars, ...)
+  local texts
+  if chars == nil then
+    return whiteSpace
+  elseif type(chars) == "number" then
+    texts = { charText(chars) }
+    for i = 1, select("#", ...) do
+      texts[i + 1] = charText((select(i, ...)))
+    end
+  else
+    texts = charsOf(chars)
+  end
+  if #texts == 0 then
+    return whiteSpace
+  end
+  return texts
+end
+
+-- The length of the first of texts that starts at i of s and ends by j, or 0.
+local function textAt(s, i, j, texts)
+  for k = 1, #texts do
+    local t = texts[k]
+    local n = #t
+    if n == 1 then
+      if byte(s, i) == byte(t) then return 1 end
+    elseif n - 1 <= j - i and sub(s, i, i + n - 1) == t then
+      return n
+    end
+  end
+  return 0
+end
+
+-- The length of the first of texts that ends at j of s and starts from i, or 0.
+local function textBefore(s, i, j, texts)
+  for k = 1, #texts do
+    local t = texts[k]
+    local n = #t
+    if n == 1 then
+      if byte(s, j) == byte(t) then return 1 end
+    elseif n - 1 <= j - i and sub(s, j - n + 1, j) == t then
+      return n
+    end
+  end
+  return 0
+end
+
+-- The first place from i to j of s that starts none of texts, or j + 1.
+local function skipStart(s, i, j, texts)
+  while i <= j do
+    local n = textAt(s, i, j, texts)
+    if n == 0 then break end
+    i = i + n
+  end
+  return i
+end
+
+-- The last place from j back to i of s that ends none of texts, or i - 1.
+local function skipEnd(s, i, j, texts)
+  while j >= i do
+    local n = textBefore(s, i, j, texts)
+    if n == 0 then break end
+    j = j - n
+  end
+  return j
+end
+
 local function ctor(String, value, startIndex, count)
   if type(value) == "number" then
     if startIndex <= 0 then throw(ArgumentOutOfRangeException("count")) end
@@ -699,49 +792,20 @@ local function toCharArray(str, startIndex, count)
   return System.arrayFromTable(t, System.Char)
 end
 
+-- Trim(), Trim(char), Trim(params char[]) with chars written out or a char[], or Trim(ReadOnlySpan<char>); no chars,
+-- or an empty set, is white space.
 local function trim(this, chars, ...)
-  if not chars then
-    chars = "^%s*(.-)%s*$"
-  else
-    if type(chars) == "table" then
-      chars = char(unpack(chars))
-    else
-      chars = char(chars, ...)
-    end
-    chars = escape(chars)
-    chars = "^[" .. chars .. "]*(.-)[" .. chars .. "]*$"
-  end
-  return (gsub(this, chars, "%1"))
+  local texts = charTexts(chars, ...)
+  local i = skipStart(this, 1, #this, texts)
+  return sub(this, i, skipEnd(this, i, #this, texts))
 end
 
 local function trimEnd(this, chars, ...)
-  if not chars then
-    chars = "(.-)%s*$"
-  else
-    if type(chars) == "table" then
-      chars = char(unpack(chars))
-    else
-      chars = char(chars, ...)
-    end
-    chars = escape(chars)
-    chars = "(.-)[" .. chars .. "]*$"
-  end
-  return (gsub(this, chars, "%1"))
+  return sub(this, 1, skipEnd(this, 1, #this, charTexts(chars, ...)))
 end
 
 local function trimStart(this, chars, ...)
-  if not chars then
-    chars = "^%s*(.-)"
-  else
-    if type(chars) == "table" then
-      chars = char(unpack(chars))
-    else
-      chars = char(chars, ...)
-    end
-    chars = escape(chars)
-    chars = "^[" .. chars .. "]*(.-)"
-  end
-  return (gsub(this, chars, "%1"))
+  return sub(this, skipStart(this, 1, #this, charTexts(chars, ...)))
 end
 
 local function slice(this, start, ...)

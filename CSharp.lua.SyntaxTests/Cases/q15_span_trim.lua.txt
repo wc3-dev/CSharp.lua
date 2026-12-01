@@ -1,8 +1,8 @@
 # T1
-EX Exception
-EX Exception
-EX Exception
+(a)
+(a )
+(  a)
 # T2
 (bc)
 (b)
-EX Exception
+(a)

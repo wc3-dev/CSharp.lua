@@ -1,11 +1,11 @@
 # T1
-(  a )
+(a)
 (a)
 # T2
-EX Exception
+(a )
 (a )
 # T3
-EX Exception
+(  a)
 (  a)
 # T4
 (a)
