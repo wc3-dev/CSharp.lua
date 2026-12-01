@@ -95,13 +95,16 @@ local function utf8(decimal)
   return tconcat(charbytes)
 end
 
--- A char as text: its UTF-8 bytes.
+-- A char as text. A string is bytes, and a char below 256 is one of them, as text[i] reads it; a char from 256 up
+-- cannot be a byte, and is its UTF-8 bytes. Char.ToString, and so StringBuilder, writes a char by this rule too.
 local function charText(c)
-  if c < 128 then return char(c) end
+  if c < 256 then return char(c) end
   return utf8(c)
 end
+Char.ToString = charText
 
--- The white space of Trim() and Split(): space, tab, line feed, vertical tab, form feed and carriage return.
+-- The white space of Trim() and Split(): space, tab, line feed, vertical tab, form feed and carriage return; .NET's
+-- other white space (U+0085, U+00A0 and the Unicode spaces) is not among it.
 local whiteSpace = { " ", "\t", "\n", "\v", "\f", "\r" }
 
 -- The texts of a set of chars: a char[] or a span of chars (a table), or a span over a string (a string, whose bytes
@@ -191,13 +194,13 @@ end
 local function ctor(String, value, startIndex, count)
   if type(value) == "number" then
     if startIndex <= 0 then throw(ArgumentOutOfRangeException("count")) end
-    return rep(char(value), startIndex)
+    return rep(charText(value), startIndex)
   end
   startIndex, count = checkIndex(value, startIndex, count)
   local found
   for i = startIndex + 1, startIndex + count do
     local c = value[i]
-    if c >= 128 then
+    if c >= 256 then
       found = true
       break
     end
@@ -208,7 +211,7 @@ local function ctor(String, value, startIndex, count)
   local t, index = {}, 1
   for i = startIndex + 1, startIndex + count do
     local c = value[i]
-    t[index] = utf8(c)
+    t[index] = charText(c)
     index = index + 1
   end
   return tconcat(t)
