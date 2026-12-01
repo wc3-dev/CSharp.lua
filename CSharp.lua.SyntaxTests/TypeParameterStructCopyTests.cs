@@ -88,5 +88,15 @@ back.Bump();
 Console.WriteLine(back.N + "" "" + box.N);
 Console.WriteLine(Generic.Stored(new Box()));", Members);
     }
+
+    // A struct held as an interface is a box, which a type parameter of the interface shares.
+    [TestMethod]
+    public void TestABoxedStructGivenAsATypeParameterIsShared() {
+      SameAsNet.Prints(@"
+IBump boxed = new Counter();
+Console.WriteLine(Generic.PassedOn(boxed) + "" "" + boxed.Value);
+object held = new Counter();
+Console.WriteLine(Generic.InLambda((IBump)held) + "" "" + ((Counter)held).N);", Members);
+    }
   }
 }

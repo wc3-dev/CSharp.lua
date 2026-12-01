@@ -1517,7 +1517,10 @@ namespace CSharpLua {
         }
 
         if (need) {
-          expression = BuildValueTypeClone(typeSymbol, expression);
+          // The type argument is asked too: one that is an interface or object holds a struct by reference, as a box.
+          expression = typeSymbol is ITypeParameterSymbol { IsValueType: false } typeParameter
+            ? LuaIdentifierNameSyntax.NullableClone.Invocation(expression, GetTypeName(typeParameter))
+            : BuildValueTypeClone(typeSymbol, expression);
         }
       }
     }
