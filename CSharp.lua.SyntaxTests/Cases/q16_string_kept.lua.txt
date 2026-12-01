@@ -1,0 +1,24 @@
+# T1
+(True)
+(True)
+(False)
+(1)
+# T2
+(2)
+(1)
+(4)
+(4)
+# T3
+(True)
+(True)
+(False)
+(True)
+# T4
+(ac)
+(ba)
+(a-b)
+# T5
+EX ArgumentOutOfRangeException
+EX ArgumentOutOfRangeException
+EX ArgumentOutOfRangeException
+EX ArgumentOutOfRangeException
