@@ -269,6 +269,7 @@ namespace CSharpLua {
       var attributes = BuildAttributes(node.AttributeLists);
       generator_.WithAssemblyAttributes(attributes);
 
+      CheckGenericImportConflicts();
       compilationUnits_.Pop();
       return compilationUnit;
     }
