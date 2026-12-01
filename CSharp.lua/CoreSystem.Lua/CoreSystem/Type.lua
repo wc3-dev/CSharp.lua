@@ -222,6 +222,7 @@ Type = System.define("System.Type", {
       local clsName = this[1].__name__
       local pattern = isGenericName(clsName) and "^.*()%.(.*)%[.+%]$" or "^.*()%.(.*)$"
       name = clsName:gsub(pattern, "%2")
+      name = name:match("^.*%+(.*)$") or name  -- a nested type's own name: Inner of Case+Inner
       this.name = name
     end
     return name
