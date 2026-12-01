@@ -1628,6 +1628,7 @@ namespace CSharpLua {
 
     private void CheckConversion(ExpressionSyntax node, ref LuaExpressionSyntax expression) {
       if (semanticModel_.IsUserConversion(node, out var methodSymbol)) {
+        CheckUserConversionFloatArgument(node, methodSymbol, ref expression);
         expression = BuildConversionExpression(methodSymbol, expression);
         return;
       }
@@ -1707,6 +1708,30 @@ namespace CSharpLua {
             or SyntaxKind.MultiplyAssignmentExpression or SyntaxKind.DivideAssignmentExpression or SyntaxKind.ModuloAssignmentExpression;
         default:
           return false;
+      }
+    }
+
+    // A user-defined conversion that takes a float or double, given an integer (Metres m = 50000), gets it made a float
+    // first, as C# converts it before the call.
+    private void CheckUserConversionFloatArgument(ExpressionSyntax node, IMethodSymbol methodSymbol, ref LuaExpressionSyntax expression) {
+      var from = semanticModel_.GetTypeInfo(node).Type;
+      if (from == null || methodSymbol.Parameters.Length != 1 || !methodSymbol.Parameters[0].Type.IsDoubleOrFloatType(false)) {
+        return;
+      }
+      if (from.TypeKind == TypeKind.Enum) {
+        expression = BuildEnumCastExpression(expression, from, methodSymbol.Parameters[0].Type) ?? expression;
+        return;
+      }
+      if (!from.IsCastIntegerType()) {
+        return;
+      }
+      var constValue = semanticModel_.GetConstantValue(node);
+      if (constValue.HasValue && constValue.Value != null) {
+        expression = methodSymbol.Parameters[0].Type.SpecialType == SpecialType.System_Single
+          ? new LuaFloatLiteralExpressionSyntax(Convert.ToSingle(constValue.Value, CultureInfo.InvariantCulture), true)
+          : new LuaDoubleLiteralExpressionSyntax(Convert.ToDouble(constValue.Value, CultureInfo.InvariantCulture), true);
+      } else {
+        expression = BuildFloatFromIntegerExpression(expression);
       }
     }
 

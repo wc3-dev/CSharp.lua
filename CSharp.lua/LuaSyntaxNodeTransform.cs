@@ -6457,8 +6457,10 @@ namespace CSharpLua {
           return GetCastToNumberExpression(expression, targetType, false);
         }
 
+        // An enum made a float or double is a float in Lua too, as an integer made one is.
         if (targetType.IsDoubleOrFloatType(false)) {
-          return expression;
+          var number = generator_.IsConstantEnum(originalType) ? expression : GetEnumNoConstantToNumberExpression(expression, originalEnumUnderlyingType);
+          return BuildFloatFromIntegerExpression(number);
         }
       }
 
@@ -6560,6 +6562,7 @@ namespace CSharpLua {
 
       var explicitSymbol = (IMethodSymbol)semanticModel_.GetSymbolInfo(node).Symbol;
       if (explicitSymbol != null) {
+        CheckUserConversionFloatArgument(node.Expression, explicitSymbol, ref expression);
         return BuildConversionExpression(explicitSymbol, expression);
       }
 

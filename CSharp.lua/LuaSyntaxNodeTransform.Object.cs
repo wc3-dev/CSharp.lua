@@ -422,7 +422,8 @@ namespace CSharpLua {
       bool hasSpread = node.Elements.Any(e => e is SpreadElementSyntax);
       var effectiveArrayTypeSymbol = targetType as IArrayTypeSymbol ?? semanticModel_.Compilation.CreateArrayTypeSymbol(elementType);
       if (!hasSpread) {
-        var elementExpressions = node.Elements.OfType<ExpressionElementSyntax>().Select(e => e.Expression.AcceptExpression(this)).ToList();
+        // Each element is converted to the element type, as an int to a float of [2, 4] for a List<float>.
+        var elementExpressions = node.Elements.OfType<ExpressionElementSyntax>().Select(e => VisitExpression(e.Expression)).ToList();
         return BuildCollection(targetType, elementExpressions);
       } else {
         var listTypeSymbol = semanticModel_.Compilation.GetTypeByMetadataName("System.Collections.Generic.List`1")?.Construct(elementType);
@@ -435,7 +436,7 @@ namespace CSharpLua {
             var spreadExpr = spread.Expression.AcceptExpression(this);
             func.AddStatement(new LuaInvocationExpressionSyntax(tempVar.MemberAccess("AddRange", true), spreadExpr));
           } else if (elem is ExpressionElementSyntax exprElem) {
-            var elemExpr = exprElem.Expression.AcceptExpression(this);
+            var elemExpr = VisitExpression(exprElem.Expression);
             func.AddStatement(new LuaInvocationExpressionSyntax(tempVar.MemberAccess("Add", true), elemExpr));
           }
         }
