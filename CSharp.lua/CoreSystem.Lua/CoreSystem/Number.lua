@@ -753,7 +753,7 @@ local function parseDouble(s)
   if v == nil then
     return nil, 2
   end
-  return v
+  return v + 0.0  -- a float or double: tonumber("3") is an integer
 end
 
 local function parseDoubleWithException(s)

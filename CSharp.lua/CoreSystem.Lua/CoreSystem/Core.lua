@@ -1668,8 +1668,10 @@ local Nullable = {
     end
     return hash(this)
   end,
-  clone = function (t)
-    if type(t) == "table" then
+  -- A value of a type parameter that may be a struct comes here too, with its type argument T: an object (a record has
+  -- __clone__) is not copied, nor a struct held as an interface or object, which is a box.
+  clone = function (t, T)
+    if type(t) == "table" and t.class == "S" and (T == nil or T.class == "S") then
       return t:__clone__()
     end
     return t

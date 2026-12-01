@@ -416,9 +416,9 @@ namespace CSharpLua {
       if (typeDeclaration.IsNoneCtors) {
         var baseTypeSymbol = typeSymbol.BaseType;
         if (baseTypeSymbol != null) {
-          var isNeedCallBase = typeDeclaration.IsInitStatementExists
+          var isNeedCallBase = (typeDeclaration.IsInitStatementExists
             ? generator_.IsBaseExplicitCtorExists(baseTypeSymbol)
-            : generator_.HasStaticCtor(baseTypeSymbol);
+            : generator_.HasStaticCtor(baseTypeSymbol)) || IsImplicitBaseConstructorWithDefaults(typeSymbol);
           if (isNeedCallBase) {
             var baseCtorInvoke = BuildCallBaseConstructor(typeSymbol);
             if (baseCtorInvoke != null) {
@@ -974,7 +974,7 @@ namespace CSharpLua {
             var eventSymbol = (IEventSymbol)variableSymbol;
             if (!IsEventField(eventSymbol)) {
               var eventName = GetMemberName(eventSymbol);
-              var innerName = AddInnerName(eventSymbol);
+              var innerName = generator_.GetInnerName(eventSymbol);  // a raise read before may have named it
               LuaExpressionSyntax valueExpression = GetFieldValueExpression(typeSymbol, variable.Initializer?.Value, out bool valueIsLiteral, out var statements);
               LuaExpressionSyntax typeExpression = null;
               if (isStatic) {
@@ -2746,7 +2746,11 @@ namespace CSharpLua {
     // A call that gives back a type parameter (list.First(), a generic class's Get()) gives the value it holds, not a
     // copy, so it is copied where a variable would be.
     private LuaExpressionSyntax CopyGivenBack(IMethodSymbol symbol, InvocationExpressionSyntax node, LuaExpressionSyntax expression, LuaExpressionSyntax copied) {
-      if (symbol != null && (symbol.ReducedFrom ?? symbol).OriginalDefinition.ReturnType.TypeKind == TypeKind.TypeParameter) {
+      // A method of the map's own that gives back a type parameter of its own copies what it returns (a return is a copy
+      // site), so the call's value is a copy already when the call's type is itself a type parameter.
+      bool isCopiedByCallee = symbol is { ReturnType.TypeKind: TypeKind.TypeParameter, ReturnsByRef: false, ReturnsByRefReadonly: false }
+        && symbol.MethodKind is MethodKind.Ordinary or MethodKind.LocalFunction && generator_.IsFromCode(symbol);
+      if (symbol != null && !isCopiedByCallee && (symbol.ReducedFrom ?? symbol).OriginalDefinition.ReturnType.TypeKind == TypeKind.TypeParameter) {
         var copy = copied;
         CheckValueTypeClone(symbol.ReturnType, node, ref copy);
         if (copy != copied) {
@@ -3036,7 +3040,8 @@ namespace CSharpLua {
           }
           case SymbolKind.Property:
           case SymbolKind.Event: {
-            if (!generator_.IsPropertyFieldOrEventField(symbol)) {
+            // A private static auto-property or field-like event is kept, as a private static field is, only in a local.
+            if (!generator_.IsPropertyFieldOrEventField(symbol) || symbol.IsPrivate()) {
               isOnlyName = true;
             }
             break;
@@ -3318,7 +3323,11 @@ namespace CSharpLua {
           return BuildStaticFieldName(symbol, isReadOnly, node);
         }
 
-        LuaIdentifierNameSyntax fieldName = GetMemberName(symbol);
+        // A field-like event that is not kept as a plain field (one that overrides or may be overridden) keeps its handlers
+        // under its inner name, which is another than the event's where a base type has the name (System.event("Fired1")).
+        LuaIdentifierNameSyntax fieldName = !isProperty && !IsEventField((IEventSymbol)symbol)
+          ? generator_.GetInnerName(symbol)
+          : GetMemberName(symbol);
         if (IsInternalNode(node)) {
           return LuaIdentifierNameSyntax.This.MemberAccess(fieldName);
         }
@@ -5550,7 +5559,10 @@ namespace CSharpLua {
     }
 
     private bool IsNullableTypeUserDefinedOperator(BinaryExpressionSyntax node, IMethodSymbol methodSymbol, out LuaExpressionSyntax result) {
-      if (IsNullableType(node, out bool isLeftNullable, out bool isRightNullable)) {
+      // An operator whose parameters take the nullables themselves (Vector? a, int? b) is no lifted one: C# calls it with
+      // the null, and it answers.
+      bool isLifted = semanticModel_.GetOperation(node) is not Microsoft.CodeAnalysis.Operations.IBinaryOperation { IsLifted: false };
+      if (isLifted && IsNullableType(node, out bool isLeftNullable, out bool isRightNullable)) {
         var arguments = new List<Func<LuaExpressionSyntax>>();
         var identifiers = new List<LuaExpressionSyntax>();
         if (isLeftNullable) {
@@ -6449,8 +6461,10 @@ namespace CSharpLua {
           return GetCastToNumberExpression(expression, targetType, false);
         }
 
+        // An enum made a float or double is a float in Lua too, as an integer made one is.
         if (targetType.IsDoubleOrFloatType(false)) {
-          return expression;
+          var number = generator_.IsConstantEnum(originalType) ? expression : GetEnumNoConstantToNumberExpression(expression, originalEnumUnderlyingType);
+          return BuildFloatFromIntegerExpression(number);
         }
       }
 
@@ -6552,6 +6566,7 @@ namespace CSharpLua {
 
       var explicitSymbol = (IMethodSymbol)semanticModel_.GetSymbolInfo(node).Symbol;
       if (explicitSymbol != null) {
+        CheckUserConversionFloatArgument(node.Expression, explicitSymbol, ref expression);
         return BuildConversionExpression(explicitSymbol, expression);
       }
 
