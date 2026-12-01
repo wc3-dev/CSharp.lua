@@ -1432,8 +1432,10 @@ namespace CSharpLua {
       }
     }
 
+    // A type parameter that may be a struct (not held to a class) is copied where a struct is; the core copies only a struct.
     private void CheckValueTypeClone(ITypeSymbol typeSymbol, ExpressionSyntax node, ref LuaExpressionSyntax expression, bool isPropertyField = false) {
-      if (typeSymbol.IsCustomValueType() && !generator_.IsReadOnlyStruct(typeSymbol) && !typeSymbol.IsNullableWithBasicElementType() && expression is not LuaPropertyTemplateExpressionSyntax) {
+      bool isMaybeStruct = typeSymbol.IsCustomValueType() || typeSymbol is ITypeParameterSymbol { IsReferenceType: false };
+      if (isMaybeStruct && !generator_.IsReadOnlyStruct(typeSymbol) && !typeSymbol.IsNullableWithBasicElementType() && expression is not LuaPropertyTemplateExpressionSyntax) {
         bool need = false;
         if (isPropertyField) {
           if (!node.Parent.IsKind(SyntaxKind.NameEquals)) {

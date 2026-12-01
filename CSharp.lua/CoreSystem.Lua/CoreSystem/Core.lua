@@ -1660,8 +1660,9 @@ local Nullable = {
     end
     return hash(this)
   end,
+  -- A value of a type parameter that may be a struct comes here too: an object (a record has __clone__) is not copied.
   clone = function (t)
-    if type(t) == "table" then
+    if type(t) == "table" and t.class == "S" then
       return t:__clone__()
     end
     return t
