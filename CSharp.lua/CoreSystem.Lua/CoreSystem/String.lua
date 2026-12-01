@@ -95,16 +95,112 @@ local function utf8(decimal)
   return tconcat(charbytes)
 end
 
+-- A char as text. A string is bytes, and a char below 256 is one of them, as text[i] reads it; a char from 256 up
+-- cannot be a byte, and is its UTF-8 bytes. Char.ToString, and so StringBuilder, writes a char by this rule too.
+local function charText(c)
+  if c < 256 then return char(c) end
+  return utf8(c)
+end
+Char.ToString = charText
+
+-- The white space of Trim() and Split(): space, tab, line feed, vertical tab, form feed and carriage return; .NET's
+-- other white space (U+0085, U+00A0 and the Unicode spaces) is not among it.
+local whiteSpace = { " ", "\t", "\n", "\v", "\f", "\r" }
+
+-- The texts of a set of chars: a char[] or a span of chars (a table), or a span over a string (a string, whose bytes
+-- are the chars).
+local function charsOf(chars)
+  local texts = {}
+  if type(chars) == "string" then
+    for i = 1, #chars do
+      texts[i] = sub(chars, i, i)
+    end
+  else
+    for i = 0, chars:getLength() - 1 do
+      texts[i + 1] = charText(chars:get(i))
+    end
+  end
+  return texts
+end
+
+-- The texts of the chars Trim or Split was given: a char or chars written out, a set (see charsOf), or none; an
+-- empty set or none is white space.
+local function charTexts(chars, ...)
+  local texts
+  if chars == nil then
+    return whiteSpace
+  elseif type(chars) == "number" then
+    texts = { charText(chars) }
+    for i = 1, select("#", ...) do
+      texts[i + 1] = charText((select(i, ...)))
+    end
+  else
+    texts = charsOf(chars)
+  end
+  if #texts == 0 then
+    return whiteSpace
+  end
+  return texts
+end
+
+-- The length of the first of texts that starts at i of s and ends by j, or 0.
+local function textAt(s, i, j, texts)
+  for k = 1, #texts do
+    local t = texts[k]
+    local n = #t
+    if n == 1 then
+      if byte(s, i) == byte(t) then return 1 end
+    elseif n - 1 <= j - i and sub(s, i, i + n - 1) == t then
+      return n
+    end
+  end
+  return 0
+end
+
+-- The length of the first of texts that ends at j of s and starts from i, or 0.
+local function textBefore(s, i, j, texts)
+  for k = 1, #texts do
+    local t = texts[k]
+    local n = #t
+    if n == 1 then
+      if byte(s, j) == byte(t) then return 1 end
+    elseif n - 1 <= j - i and sub(s, j - n + 1, j) == t then
+      return n
+    end
+  end
+  return 0
+end
+
+-- The first place from i to j of s that starts none of texts, or j + 1.
+local function skipStart(s, i, j, texts)
+  while i <= j do
+    local n = textAt(s, i, j, texts)
+    if n == 0 then break end
+    i = i + n
+  end
+  return i
+end
+
+-- The last place from j back to i of s that ends none of texts, or i - 1.
+local function skipEnd(s, i, j, texts)
+  while j >= i do
+    local n = textBefore(s, i, j, texts)
+    if n == 0 then break end
+    j = j - n
+  end
+  return j
+end
+
 local function ctor(String, value, startIndex, count)
   if type(value) == "number" then
     if startIndex <= 0 then throw(ArgumentOutOfRangeException("count")) end
-    return rep(char(value), startIndex)
+    return rep(charText(value), startIndex)
   end
   startIndex, count = checkIndex(value, startIndex, count)
   local found
   for i = startIndex + 1, startIndex + count do
     local c = value[i]
-    if c >= 128 then
+    if c >= 256 then
       found = true
       break
     end
@@ -115,7 +211,7 @@ local function ctor(String, value, startIndex, count)
   local t, index = {}, 1
   for i = startIndex + 1, startIndex + count do
     local c = value[i]
-    t[index] = utf8(c)
+    t[index] = charText(c)
     index = index + 1
   end
   return tconcat(t)
@@ -395,11 +491,6 @@ local function compareToObj(this, v)
   return compare(this, v)
 end
 
--- Every character Lua's patterns give a meaning to: a separator "--" was a lazy repeat, which matches nothing forever.
-local function escape(s)
-  return gsub(s, "([%^%$%(%)%%%.%[%]%*%+%-%?])", "%%%1")
-end
-
 local function contains(this, value, comparisonType)
   if value == nil then throw(ArgumentNullException("value")) end
   if type(value) == "number" then
@@ -429,13 +520,18 @@ local function copyTo(this, sourceIndex, destination, destinationIndex, count)
   end
 end
 
--- A char is its number, and a comparison is a StringComparison (odd ignores case) or a bool (ignoreCase).
+-- A comparison is a StringComparison (odd ignores case) or a bool (ignoreCase).
+local function ignoresCase(comparison)
+  return comparison == true or (type(comparison) == "number" and comparison % 2 ~= 0)
+end
+
+-- A char is its number.
 local function prefixArguments(this, value, comparison)
   if value == nil then throw(ArgumentNullException("value")) end
   if type(value) == "number" then
     value = char(value)
   end
-  if comparison == true or (type(comparison) == "number" and comparison % 2 ~= 0) then
+  if ignoresCase(comparison) then
     return lower(this), lower(value)
   end
   return this, value
@@ -484,7 +580,7 @@ local function indexOf(this, value, startIndex, count, comparisonType)
   if ignoreCase then
     this, value = lower(this), lower(value)
   end
-  local i, j = find(this, escape(value), startIndex + 1)
+  local i, j = find(this, value, startIndex + 1, true)
   if i then
     local e = startIndex + count
     if j <= e then
@@ -496,18 +592,18 @@ local function indexOf(this, value, startIndex, count, comparisonType)
 end
 
 local function indexOfAny(this, anyOf, startIndex, count)
-  if anyOf == nil then throw(ArgumentNullException("chars")) end
+  if anyOf == nil then throw(ArgumentNullException("anyOf")) end
   startIndex, count = checkIndex(this, startIndex, count)
-  anyOf = "[" .. escape(char(unpack(anyOf))) .. "]"
-  local i, j = find(this, anyOf, startIndex + 1)
-  if i then
-    local e = startIndex + count
-    if j <= e then
-      return i - 1
+  local e = startIndex + count
+  local texts = charsOf(anyOf)
+  local index = -1
+  for k = 1, #texts do
+    local i, j = find(this, texts[k], startIndex + 1, true)
+    if i and j <= e and (index == -1 or i - 1 < index) then
+      index = i - 1
     end
-    return - 1
   end
-  return -1
+  return index
 end
 
 local function insert(this, startIndex, value) 
@@ -516,69 +612,93 @@ local function insert(this, startIndex, value)
   return sub(this, 1, startIndex) .. value .. sub(this, startIndex + 1)
 end
 
-local function chechLastIndexOf(value, startIndex, count)
-  if value == nil then throw(ArgumentNullException("value")) end
-  local len = #value
+-- The count of a search for chars back from startIndex, as .NET checks it; the callers answer -1 for "" first.
+local function checkLastIndexOfChars(this, startIndex, count)
+  local len = #this
   if not startIndex then
-    startIndex, count = len - 1, len
-  elseif not count then
-    count = len == 0 and 0 or (startIndex + 1)
-  end
-  if len == 0 then
-    if startIndex ~= -1 and startIndex ~= 0 then
-      throw(ArgumentOutOfRangeException("startIndex"))
-    end
-    if count ~= 0 then
-      throw(ArgumentOutOfRangeException("count"))
-    end
+    return len
   end
   if startIndex < 0 or startIndex >= len then
     throw(ArgumentOutOfRangeException("startIndex"))
   end
+  if not count then
+    return startIndex + 1
+  end
+  if count < 0 or count - 1 > startIndex then
+    throw(ArgumentOutOfRangeException("count"))
+  end
+  return count
+end
+
+-- The index of the last of texts in this from startIndex back over count chars, or -1.
+local function lastIndexOfTexts(this, texts, startIndex, count)
+  local e = startIndex + 1
+  for i = e, e - count + 1, -1 do
+    if textAt(this, i, e, texts) > 0 then
+      return i - 1
+    end
+  end
+  return -1
+end
+
+-- A char (a number) is looked for as LastIndexOf(char) does, and a text as LastIndexOf(string): that one allows a
+-- startIndex of the length, finds "" at the end of the range, and in "" finds "" at 0.
+local function lastIndexOf(this, value, startIndex, count, comparisonType)
+  if value == nil then throw(ArgumentNullException("value")) end
+  local len = #this
+  if type(value) == "number" then
+    if len == 0 then
+      return -1
+    end
+    count = checkLastIndexOfChars(this, startIndex, count)
+    return lastIndexOfTexts(this, { charText(value) }, startIndex or len - 1, count)
+  end
+  if not startIndex then
+    startIndex, count = len - 1, len
+  end
+  if len == 0 and (startIndex == -1 or startIndex == 0) then
+    return value == "" and 0 or -1
+  end
+  if startIndex < 0 or startIndex > len then
+    throw(ArgumentOutOfRangeException("startIndex"))
+  end
+  if not count then
+    count = startIndex + 1
+  end
+  if startIndex == len then
+    startIndex = startIndex - 1
+    if count > 0 then
+      count = count - 1
+    end
+  end
   if count < 0 or startIndex - count + 1 < 0 then
     throw(ArgumentOutOfRangeException("count"))
   end
-  return startIndex, count, len
-end
-
-local function lastIndexOf(this, value, startIndex, count, comparisonType)
-  if value == nil then throw(ArgumentNullException("value")) end
-  startIndex, count = chechLastIndexOf(this, startIndex, count)
-  if type(value) == "number" then value = char(value) end
-  local ignoreCase = comparisonType and comparisonType % 2 ~= 0
-  if ignoreCase then
+  if value == "" then
+    return startIndex + 1
+  end
+  if ignoresCase(comparisonType) then
     this, value = lower(this), lower(value)
   end
-  value = escape(value)
-  local e = startIndex + 1
-  local f = e - count + 1
+  -- Each match is looked for from one past the last, so that one overlapping it counts.
+  local e, n = startIndex + 1, #value
   local index = -1
-  while true do
-    local i, j = find(this, value, f)
-    if not i or j > e then
-      break
-    end
+  local i = find(this, value, e - count + 1, true)
+  while i and n - 1 <= e - i do
     index = i - 1
-    f = j + 1
+    i = find(this, value, i + 1, true)
   end
   return index
 end
 
 local function lastIndexOfAny(this, anyOf, startIndex, count)
-  if anyOf == nil then throw(ArgumentNullException("chars")) end
-  startIndex, count = chechLastIndexOf(this, startIndex, count)
-  anyOf = "[" .. escape(char(unpack(anyOf))) .. "]"
-  local f, e = startIndex - count + 1, startIndex + 1
-  local index = -1
-  while true do
-    local i, j = find(this, anyOf, f)
-    if not i or j > e then
-      break
-    end
-    index = i - 1
-    f = j + 1
+  if anyOf == nil then throw(ArgumentNullException("anyOf")) end
+  local len = #this
+  if len == 0 then
+    return -1
   end
-  return index
+  count = checkLastIndexOfChars(this, startIndex, count)
+  return lastIndexOfTexts(this, charsOf(anyOf), startIndex or len - 1, count)
 end
 
 local function padLeft(this, totalWidth, paddingChar)
@@ -606,76 +726,138 @@ local function remove(this, startIndex, count)
   return sub(this, 1, startIndex) .. sub(this, startIndex + 1 + count)
 end
 
-local function replace(this, a, b)
-  if type(a) == "number" then
-    a, b = char(a), char(b)
-  end
-  -- A % in gsub's replacement names a capture.
-  return (gsub(this, escape(a), (gsub(b or "", "%%", "%%%%"))))
-end
-
-local function findAny(s, strings, startIndex)
-  local findBegin, findEnd
-  for i = 1, #strings do
-    local posBegin, posEnd = find(s, escape(strings[i]), startIndex)
-    if posBegin then
-      if not findBegin or posBegin < findBegin then
-        findBegin, findEnd = posBegin, posEnd
-      else
-        break
-      end
-    end
-  end
-  return findBegin, findEnd
-end
-
-local function split(this, strings, count, options)
-  local t = {}
-  local find = find
-  if type(strings) == "table" then
-    if #strings == 0 then
-      return t
-    end
-
-    if type(strings[1]) == "string" then
-      find = findAny
-    else
-      strings = char(unpack(strings))
-      strings = escape(strings)
-      strings = "[" .. strings .. "]"
-    end
-  elseif type(strings) == "string" then
-    strings = escape(strings)
+-- (char, char), or (string, string) with a StringComparison or with ignoreCase and a CultureInfo; a null newValue
+-- removes oldValue.
+local function replace(this, oldValue, newValue, comparison)
+  if type(oldValue) == "number" then
+    oldValue, newValue = charText(oldValue), charText(newValue)
   else
-    strings = char(strings)
-    strings = escape(strings)
+    if oldValue == nil then throw(ArgumentNullException("oldValue")) end
+    if oldValue == "" then throw(ArgumentException("String cannot be of zero length.", "oldValue")) end
+    if newValue == nil then newValue = "" end
   end
-
-  local len = 1
-  local startIndex = 1
+  local s = this
+  if ignoresCase(comparison) then
+    s, oldValue = lower(this), lower(oldValue)
+  end
+  local t, count, start = {}, 0, 1
   while true do
-    local posBegin, posEnd = find(this, strings, startIndex)
-    posBegin = posBegin or 0
-    local subStr = sub(this, startIndex, posBegin -1)
-    if options ~= 1 or #subStr > 0 then
-      t[len] = subStr
-      len = len + 1
-      if count then
-        count = count -1
-        if count == 0 then
-          if posBegin ~= 0 then
-            t[len - 1] = sub(this, startIndex)
-          end
-          break
-        end
+    local i = find(s, oldValue, start, true)
+    if not i then break end
+    t[count + 1] = sub(this, start, i - 1)
+    t[count + 2] = newValue
+    count = count + 2
+    start = i + #oldValue
+  end
+  if count == 0 then
+    return this
+  end
+  t[count + 1] = sub(this, start)
+  return tconcat(t)
+end
+
+-- The index in texts of the separator that comes first in s from init; at one place, the first in texts. found keeps
+-- where each was found last, so a separator is looked for again only once that place is passed; false is none left.
+local function nextSeparator(s, texts, found, init)
+  local first
+  for k = 1, #texts do
+    local i = found[k]
+    if i ~= false and (i == nil or i < init) then
+      i = find(s, texts[k], init, true) or false
+      found[k] = i
+    end
+    if i and (first == nil or i < found[first]) then
+      first = k
+    end
+  end
+  return first
+end
+
+-- Adds this from i to j to the entries, trimmed of white space by option 2, and not when it is empty by option 1.
+local function addEntry(t, this, i, j, options)
+  if options >= 2 then
+    i = skipStart(this, i, j, whiteSpace)
+    j = skipEnd(this, i, j, whiteSpace)
+  end
+  if j >= i or options % 2 == 0 then
+    t[#t + 1] = sub(this, i, j)
+  end
+end
+
+-- Split as .NET does it, at each of texts (none splits nothing), into count entries at most.
+local function splitAt(this, texts, count, options)
+  count = count or 0x7FFFFFFF
+  options = options or 0
+  if count < 0 then throw(ArgumentOutOfRangeException("count")) end
+  if options < 0 or options > 3 then throw(ArgumentException("Value of flags is invalid.", "options")) end
+  local t = {}
+  local len = #this
+  if count <= 1 or len == 0 or #texts == 0 then
+    if count ~= 0 then
+      addEntry(t, this, 1, len, options)
+    end
+    return System.arrayFromTable(t, String)
+  end
+  local found, start = {}, 1
+  while #t < count - 1 do
+    local k = nextSeparator(this, texts, found, start)
+    if not k then break end
+    addEntry(t, this, start, found[k] - 1, options)
+    start = found[k] + #texts[k]
+  end
+  -- The last entry is the rest of this; empty entries before it are skipped when they would be dropped.
+  if #t == count - 1 and options % 2 == 1 then
+    while true do
+      local k = nextSeparator(this, texts, found, start)
+      if not k then break end
+      local i = start
+      if options >= 2 then
+        i = skipStart(this, i, found[k] - 1, whiteSpace)
+      end
+      if i < found[k] then break end
+      start = found[k] + #texts[k]
+    end
+  end
+  addEntry(t, this, start, len, options)
+  return System.arrayFromTable(t, String)
+end
+
+-- Split(params char[]) with chars written out, which come one by one, or with a char[] (its null is nil); Split(char[]
+-- or string[], [count,] options); or Split(ReadOnlySpan<char>), a span over a string being the string. No separator,
+-- or an empty set, is white space; a null or "" in a string[] is left out.
+local function split(this, separator, ...)
+  if type(separator) == "number" then
+    return splitAt(this, charTexts(separator, ...))
+  end
+  local count, options = ...
+  local texts
+  if type(separator) == "table" and separator:getLength() > 0 then
+    texts = {}
+    for i = 0, separator:getLength() - 1 do
+      local v = separator:get(i)
+      if type(v) == "number" then
+        texts[#texts + 1] = charText(v)
+      elseif v ~= nil and v ~= "" then
+        texts[#texts + 1] = v
       end
     end
-    if posBegin == 0 then
-      break
-    end
-    startIndex = posEnd + 1
+  else
+    texts = charTexts(separator)
   end
-  return System.arrayFromTable(t, String)
+  return splitAt(this, texts, count, options)
+end
+
+-- Split(string, [count,] options): a null or "" separator splits nothing (System.xml).
+local function splitByText(this, separator, count, options)
+  if separator == nil or separator == "" then
+    return splitAt(this, {}, count, options)
+  end
+  return splitAt(this, { separator }, count, options)
+end
+
+-- Split(char, [count,] options) (System.xml).
+local function splitByChar(this, separator, count, options)
+  return splitAt(this, { charText(separator) }, count, options)
 end
 
 local function startsWith(this, prefix, comparison)
@@ -699,49 +881,20 @@ local function toCharArray(str, startIndex, count)
   return System.arrayFromTable(t, System.Char)
 end
 
+-- Trim(), Trim(char), Trim(params char[]) with chars written out or a char[], or Trim(ReadOnlySpan<char>); no chars,
+-- or an empty set, is white space.
 local function trim(this, chars, ...)
-  if not chars then
-    chars = "^%s*(.-)%s*$"
-  else
-    if type(chars) == "table" then
-      chars = char(unpack(chars))
-    else
-      chars = char(chars, ...)
-    end
-    chars = escape(chars)
-    chars = "^[" .. chars .. "]*(.-)[" .. chars .. "]*$"
-  end
-  return (gsub(this, chars, "%1"))
+  local texts = charTexts(chars, ...)
+  local i = skipStart(this, 1, #this, texts)
+  return sub(this, i, skipEnd(this, i, #this, texts))
 end
 
 local function trimEnd(this, chars, ...)
-  if not chars then
-    chars = "(.-)%s*$"
-  else
-    if type(chars) == "table" then
-      chars = char(unpack(chars))
-    else
-      chars = char(chars, ...)
-    end
-    chars = escape(chars)
-    chars = "(.-)[" .. chars .. "]*$"
-  end
-  return (gsub(this, chars, "%1"))
+  return sub(this, 1, skipEnd(this, 1, #this, charTexts(chars, ...)))
 end
 
 local function trimStart(this, chars, ...)
-  if not chars then
-    chars = "^%s*(.-)"
-  else
-    if type(chars) == "table" then
-      chars = char(unpack(chars))
-    else
-      chars = char(chars, ...)
-    end
-    chars = escape(chars)
-    chars = "^[" .. chars .. "]*(.-)"
-  end
-  return (gsub(this, chars, "%1"))
+  return sub(this, skipStart(this, 1, #this, charTexts(chars, ...)))
 end
 
 local function slice(this, start, ...)
@@ -912,6 +1065,8 @@ string.Remove = remove
 string.Replace = replace
 string.ReplaceLineEndings = replaceLineEndings
 string.Split = split
+string.SplitByChar = splitByChar
+string.SplitByText = splitByText
 string.StartsWith = startsWith
 string.Substring = substring
 string.ToCharArray = toCharArray

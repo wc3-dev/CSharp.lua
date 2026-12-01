@@ -1,0 +1,15 @@
+# T1
+(axc)
+(axc)
+(aBc)
+(aBc)
+# T2
+EX ArgumentException
+EX ArgumentNullException
+EX ArgumentException
+# T3
+(ac)
+(a%1b)
+(ba)
+(%%)
+(ac)

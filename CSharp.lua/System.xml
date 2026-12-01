@@ -56,8 +56,14 @@ limitations under the License.
           <arg type="System.Int32" />
           <arg type="System.StringComparison" />
         </method>
-         <method name="Split" Template="{this}:Split({0}, nil, {1})">
+        <!-- A char or a text separator has a function of its own: two or more chars written out come to Split one by one. -->
+        <method name="Split" Template="{this}:SplitByChar({0}, nil, {1})">
           <arg type="System.Char" />
+          <arg type="System.StringSplitOptions" />
+        </method>
+        <method name="Split" Template="{this}:SplitByChar({0}, {1}, {2})">
+          <arg type="System.Char" />
+          <arg type="System.Int32" />
           <arg type="System.StringSplitOptions" />
         </method>
         <method name="Split" Template="{this}:Split({0}, nil, {1})">
@@ -68,8 +74,13 @@ limitations under the License.
           <arg type="System.String[]" />
           <arg type="System.StringSplitOptions" />
         </method>
-        <method name="Split" Template="{this}:Split({0}, nil, {1})">
+        <method name="Split" Template="{this}:SplitByText({0}, nil, {1})">
           <arg type="System.String" />
+          <arg type="System.StringSplitOptions" />
+        </method>
+        <method name="Split" Template="{this}:SplitByText({0}, {1}, {2})">
+          <arg type="System.String" />
+          <arg type="System.Int32" />
           <arg type="System.StringSplitOptions" />
         </method>
         <method name="IndexOf" Template="{this}:IndexOf({0}, nil, nil, {1})">

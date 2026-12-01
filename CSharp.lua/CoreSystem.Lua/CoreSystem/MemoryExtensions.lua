@@ -18,7 +18,53 @@ local System = System
 local Span = System.Span
 local Array = System.Array
 
+-- Whether Trim of a span takes off c: white space, the char given, or one of a span of chars (an empty one takes off
+-- nothing).
+local function isTrimmed(c, trimChars)
+  if trimChars == nil then
+    return c == 32 or (c >= 9 and c <= 13)
+  end
+  if type(trimChars) == "number" then
+    return c == trimChars
+  end
+  for i = 0, trimChars:getLength() - 1 do
+    if trimChars:get(i) == c then
+      return true
+    end
+  end
+  return false
+end
+
+-- A span of chars (a string, or a span over chars) without trimChars at its start and at its end.
+local function trimSpan(span, trimChars, start, finish)
+  local first, last = 0, span:getLength() - 1
+  if start then
+    while first <= last and isTrimmed(span:get(first), trimChars) do
+      first = first + 1
+    end
+  end
+  if finish then
+    while last >= first and isTrimmed(span:get(last), trimChars) do
+      last = last - 1
+    end
+  end
+  if first > last then
+    -- A span's Slice refuses a start at its end.
+    return last < 0 and span or span:Slice(0, 0)
+  end
+  return span:Slice(first, last - first + 1)
+end
+
 System.MemoryExtensions = {
+  Trim = function (span, trimChars)
+    return trimSpan(span, trimChars, true, true)
+  end,
+  TrimStart = function (span, trimChars)
+    return trimSpan(span, trimChars, true, false)
+  end,
+  TrimEnd = function (span, trimChars)
+    return trimSpan(span, trimChars, false, true)
+  end,
   -- (text or array), and with a start, an Index (a number, negative from the end) or a Range; a type argument may follow.
   AsSpan = function (array, from)
     if type(from) == "table" and getmetatable(from) ~= System.Range then

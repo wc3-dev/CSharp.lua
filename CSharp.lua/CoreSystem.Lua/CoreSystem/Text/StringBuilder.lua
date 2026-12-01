@@ -25,7 +25,8 @@ local IndexOutOfRangeException = System.IndexOutOfRangeException
 
 local table = table
 local tconcat = table.concat
-local schar = string.char
+-- A char as text, by String.lua's rule: a byte below 256, its UTF-8 bytes from 256 up.
+local schar = System.Char.ToString
 local ssub = string.sub
 local sbyte = string.byte
 local sfind = string.find
