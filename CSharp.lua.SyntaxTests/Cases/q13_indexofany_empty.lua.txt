@@ -1,7 +1,7 @@
 # T1
-EX Exception
-EX Exception
-EX Exception
+(-1)
+(-1)
+(-1)
 # T2
 (1)
 (2)
@@ -9,6 +9,6 @@ EX Exception
 (4)
 (0)
 # T3
-EX ArgumentOutOfRangeException
+(-1)
 (1)
 (-1)

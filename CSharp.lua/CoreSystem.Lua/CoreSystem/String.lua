@@ -522,13 +522,18 @@ local function copyTo(this, sourceIndex, destination, destinationIndex, count)
   end
 end
 
--- A char is its number, and a comparison is a StringComparison (odd ignores case) or a bool (ignoreCase).
+-- A comparison is a StringComparison (odd ignores case) or a bool (ignoreCase).
+local function ignoresCase(comparison)
+  return comparison == true or (type(comparison) == "number" and comparison % 2 ~= 0)
+end
+
+-- A char is its number.
 local function prefixArguments(this, value, comparison)
   if value == nil then throw(ArgumentNullException("value")) end
   if type(value) == "number" then
     value = char(value)
   end
-  if comparison == true or (type(comparison) == "number" and comparison % 2 ~= 0) then
+  if ignoresCase(comparison) then
     return lower(this), lower(value)
   end
   return this, value
@@ -577,7 +582,7 @@ local function indexOf(this, value, startIndex, count, comparisonType)
   if ignoreCase then
     this, value = lower(this), lower(value)
   end
-  local i, j = find(this, escape(value), startIndex + 1)
+  local i, j = find(this, value, startIndex + 1, true)
   if i then
     local e = startIndex + count
     if j <= e then
@@ -589,18 +594,18 @@ local function indexOf(this, value, startIndex, count, comparisonType)
 end
 
 local function indexOfAny(this, anyOf, startIndex, count)
-  if anyOf == nil then throw(ArgumentNullException("chars")) end
+  if anyOf == nil then throw(ArgumentNullException("anyOf")) end
   startIndex, count = checkIndex(this, startIndex, count)
-  anyOf = "[" .. escape(char(unpack(anyOf))) .. "]"
-  local i, j = find(this, anyOf, startIndex + 1)
-  if i then
-    local e = startIndex + count
-    if j <= e then
-      return i - 1
+  local e = startIndex + count
+  local texts = charsOf(anyOf)
+  local index = -1
+  for k = 1, #texts do
+    local i, j = find(this, texts[k], startIndex + 1, true)
+    if i and j <= e and (index == -1 or i - 1 < index) then
+      index = i - 1
     end
-    return - 1
   end
-  return -1
+  return index
 end
 
 local function insert(this, startIndex, value) 
@@ -609,69 +614,93 @@ local function insert(this, startIndex, value)
   return sub(this, 1, startIndex) .. value .. sub(this, startIndex + 1)
 end
 
-local function chechLastIndexOf(value, startIndex, count)
-  if value == nil then throw(ArgumentNullException("value")) end
-  local len = #value
+-- The count of a search for chars back from startIndex, as .NET checks it; the callers answer -1 for "" first.
+local function checkLastIndexOfChars(this, startIndex, count)
+  local len = #this
   if not startIndex then
-    startIndex, count = len - 1, len
-  elseif not count then
-    count = len == 0 and 0 or (startIndex + 1)
-  end
-  if len == 0 then
-    if startIndex ~= -1 and startIndex ~= 0 then
-      throw(ArgumentOutOfRangeException("startIndex"))
-    end
-    if count ~= 0 then
-      throw(ArgumentOutOfRangeException("count"))
-    end
+    return len
   end
   if startIndex < 0 or startIndex >= len then
     throw(ArgumentOutOfRangeException("startIndex"))
   end
+  if not count then
+    return startIndex + 1
+  end
+  if count < 0 or count - 1 > startIndex then
+    throw(ArgumentOutOfRangeException("count"))
+  end
+  return count
+end
+
+-- The index of the last of texts in this from startIndex back over count chars, or -1.
+local function lastIndexOfTexts(this, texts, startIndex, count)
+  local e = startIndex + 1
+  for i = e, e - count + 1, -1 do
+    if textAt(this, i, e, texts) > 0 then
+      return i - 1
+    end
+  end
+  return -1
+end
+
+-- A char (a number) is looked for as LastIndexOf(char) does, and a text as LastIndexOf(string): that one allows a
+-- startIndex of the length, finds "" at the end of the range, and in "" finds "" at 0.
+local function lastIndexOf(this, value, startIndex, count, comparisonType)
+  if value == nil then throw(ArgumentNullException("value")) end
+  local len = #this
+  if type(value) == "number" then
+    if len == 0 then
+      return -1
+    end
+    count = checkLastIndexOfChars(this, startIndex, count)
+    return lastIndexOfTexts(this, { charText(value) }, startIndex or len - 1, count)
+  end
+  if not startIndex then
+    startIndex, count = len - 1, len
+  end
+  if len == 0 and (startIndex == -1 or startIndex == 0) then
+    return value == "" and 0 or -1
+  end
+  if startIndex < 0 or startIndex > len then
+    throw(ArgumentOutOfRangeException("startIndex"))
+  end
+  if not count then
+    count = startIndex + 1
+  end
+  if startIndex == len then
+    startIndex = startIndex - 1
+    if count > 0 then
+      count = count - 1
+    end
+  end
   if count < 0 or startIndex - count + 1 < 0 then
     throw(ArgumentOutOfRangeException("count"))
   end
-  return startIndex, count, len
-end
-
-local function lastIndexOf(this, value, startIndex, count, comparisonType)
-  if value == nil then throw(ArgumentNullException("value")) end
-  startIndex, count = chechLastIndexOf(this, startIndex, count)
-  if type(value) == "number" then value = char(value) end
-  local ignoreCase = comparisonType and comparisonType % 2 ~= 0
-  if ignoreCase then
+  if value == "" then
+    return startIndex + 1
+  end
+  if ignoresCase(comparisonType) then
     this, value = lower(this), lower(value)
   end
-  value = escape(value)
-  local e = startIndex + 1
-  local f = e - count + 1
+  -- Each match is looked for from one past the last, so that one overlapping it counts.
+  local e, n = startIndex + 1, #value
   local index = -1
-  while true do
-    local i, j = find(this, value, f)
-    if not i or j > e then
-      break
-    end
+  local i = find(this, value, e - count + 1, true)
+  while i and n - 1 <= e - i do
     index = i - 1
-    f = j + 1
+    i = find(this, value, i + 1, true)
   end
   return index
 end
 
 local function lastIndexOfAny(this, anyOf, startIndex, count)
-  if anyOf == nil then throw(ArgumentNullException("chars")) end
-  startIndex, count = chechLastIndexOf(this, startIndex, count)
-  anyOf = "[" .. escape(char(unpack(anyOf))) .. "]"
-  local f, e = startIndex - count + 1, startIndex + 1
-  local index = -1
-  while true do
-    local i, j = find(this, anyOf, f)
-    if not i or j > e then
-      break
-    end
-    index = i - 1
-    f = j + 1
+  if anyOf == nil then throw(ArgumentNullException("anyOf")) end
+  local len = #this
+  if len == 0 then
+    return -1
   end
-  return index
+  count = checkLastIndexOfChars(this, startIndex, count)
+  return lastIndexOfTexts(this, charsOf(anyOf), startIndex or len - 1, count)
 end
 
 local function padLeft(this, totalWidth, paddingChar)
