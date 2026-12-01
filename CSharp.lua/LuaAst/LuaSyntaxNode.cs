@@ -145,8 +145,13 @@ namespace CSharpLua.LuaAst {
       "__band", "__bor", "__bxor", "__bnot", "__shl", "__shr", "__concat", "__len",
       "__eq", "__lt", "__le", "__index", "__newindex", "__call", "__gc",
 
-      // adapter special methods 
+      // adapter special methods
       "__name__", "__ctor__", "__metadata__", "__clone__",
+
+      // keys the core keeps in a type's table and reads for itself (Core.lua): class (a type's kind while its static
+      // constructor waits), default (default(T)), base, static, interface, __assembly__, __members__
+      "class", "default", "base", "static", "interface", "__assembly__", "__members__", "__genericT__",
+      "__metatable", "__pairs", "__tostring", "__unm",
     };
 
     public static bool IsReservedWord(string identifier) {
