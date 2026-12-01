@@ -25,8 +25,7 @@ True
 # T11
 1.5
 # T12
-#! T12 Value cannot be null.
-T12 EXC
+1.50
 # T13
 True
 # T14

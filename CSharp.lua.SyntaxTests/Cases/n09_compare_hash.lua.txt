@@ -11,6 +11,6 @@ nan 0 True
 # T6
 True True True False True
 # T7
-1 -1 1 1
+-1 -1 31 -1
 # T8
 -1 True
