@@ -193,7 +193,7 @@ namespace CSharpLua {
       }
     }
 
-    private static bool CheckLocalBadWord(ref string name, SyntaxNode node) {
+    private bool CheckLocalBadWord(ref string name, SyntaxNode node) {
       if (LuaSyntaxNode.IsReservedWord(name)) {
         name = GetUniqueIdentifier(name, node, 1);
         return true;
@@ -203,7 +203,82 @@ namespace CSharpLua {
         name = GetUniqueIdentifier(name, node);
         return true;
       }
+
+      if (IsTypeChunkLocalName(name)) {
+        name = GetUniqueLocalName(name, node);
+        return true;
+      }
       return false;
+    }
+
+    private readonly Dictionary<INamedTypeSymbol, HashSet<string>> typeChunkLocalNames_ = new(SymbolEqualityComparer.Default);
+
+    // A type's methods, its static fields and static auto-properties or events, and the accessors of its other properties,
+    // indexers and events are locals of the chunk the type is written in (LuaTypeDeclarationSyntax), which the types nested
+    // in it see too. A C# local of one of these names would hide the member in Lua, so it is given another name.
+    private bool IsTypeChunkLocalName(string name) {
+      for (var type = CurTypeDeclaration?.TypeSymbol; type != null; type = type.ContainingType) {
+        if (GetTypeChunkLocalNames(type).Contains(name)) {
+          return true;
+        }
+      }
+      return false;
+    }
+
+    private HashSet<string> GetTypeChunkLocalNames(INamedTypeSymbol type) {
+      type = type.OriginalDefinition;
+      if (!typeChunkLocalNames_.TryGetValue(type, out var names)) {
+        names = new HashSet<string>();
+        foreach (var member in type.GetMembers()) {
+          if (member.IsImplicitlyDeclared || member.IsAbstract) {
+            continue;
+          }
+          switch (member) {
+            case IMethodSymbol method when method.MethodKind is MethodKind.Ordinary or MethodKind.UserDefinedOperator or MethodKind.Conversion or MethodKind.ExplicitInterfaceImplementation:
+              names.Add(method.ExplicitInterfaceImplementations.FirstOrDefault()?.Name ?? method.Name);
+              break;
+            case IFieldSymbol { IsStatic: true, IsConst: false } field:
+              names.Add(field.Name);
+              break;
+            case IPropertySymbol property: {
+              string name = property.IsIndexer ? string.Empty : property.ExplicitInterfaceImplementations.FirstOrDefault()?.Name ?? property.Name;
+              if (property.IsStatic && !property.IsIndexer) {
+                names.Add(name);  // an auto-property, or the field of one that uses the field keyword
+              }
+              if (property.IsIndexer || !IsPropertyField(property)) {
+                names.Add(LuaSyntaxNode.Tokens.Get + name);
+                names.Add(LuaSyntaxNode.Tokens.Set + name);
+              }
+              break;
+            }
+            case IEventSymbol eventSymbol: {
+              string name = eventSymbol.ExplicitInterfaceImplementations.FirstOrDefault()?.Name ?? eventSymbol.Name;
+              if (eventSymbol.IsStatic) {
+                names.Add(name);
+              }
+              if (!IsEventField(eventSymbol)) {
+                names.Add(LuaSyntaxNode.Tokens.Add + name);
+                names.Add(LuaSyntaxNode.Tokens.Remove + name);
+              }
+              break;
+            }
+          }
+        }
+        typeChunkLocalNames_.Add(type, names);
+      }
+      return names;
+    }
+
+    // name_, _name, name1, ...: the first that is neither a name of the member's code nor one of the chunk's locals.
+    private string GetUniqueLocalName(string name, SyntaxNode node) {
+      var root = (SyntaxNode)node.FirstAncestorOrSelf<MemberDeclarationSyntax>() ?? node.SyntaxTree.GetRoot();
+      var used = root.DescendantTokens().Where(token => token.IsKind(SyntaxKind.IdentifierToken)).Select(token => token.ValueText).ToHashSet();
+      for (int index = 1; ; ++index) {
+        string newName = Utility.GetNewIdentifierName(name, index);
+        if (!used.Contains(newName) && !IsTypeChunkLocalName(newName)) {
+          return newName;
+        }
+      }
     }
 
     // ref int r = ref a[i]: the array and the index are kept in locals where r is made, as C# takes them then, and r is
@@ -275,7 +350,7 @@ namespace CSharpLua {
             return !IsLocalVarExists(newName, body);
           });
         } else {
-          if (LuaSyntaxNode.IsReservedWord(name)) {
+          if (LuaSyntaxNode.IsReservedWord(name) || IsTypeChunkLocalName(name)) {
             CheckLocalBadWord(ref name, node);
           }
         }

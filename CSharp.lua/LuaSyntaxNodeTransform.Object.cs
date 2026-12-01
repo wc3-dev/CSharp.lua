@@ -768,7 +768,9 @@ namespace CSharpLua {
     }
 
     public override LuaSyntaxNode VisitCatchDeclaration(CatchDeclarationSyntax node) {
-      return new LuaVariableDeclaratorSyntax(node.Identifier.ValueText);
+      LuaIdentifierNameSyntax name = node.Identifier.ValueText;
+      CheckLocalSymbolName(semanticModel_.GetDeclaredSymbol(node), ref name);
+      return new LuaVariableDeclaratorSyntax(name);
     }
 
     private LuaTryAdapterExpressionSyntax VisitTryCatchesExpress(SyntaxList<CatchClauseSyntax> catches) {
@@ -784,6 +786,11 @@ namespace CSharpLua {
       foreach (var catchNode in catches) {
         bool isRootExceptionDeclaration = false;
         LuaExpressionSyntax ifCondition = null;
+        // The variable's name is settled before the filter and the block that read it.
+        if (catchNode.Declaration != null && !catchNode.Declaration.Identifier.IsKind(SyntaxKind.None)) {
+          LuaIdentifierNameSyntax name = catchNode.Declaration.Identifier.ValueText;
+          CheckLocalVariableName(ref name, catchNode.Declaration);
+        }
         if (catchNode.Filter != null) {
           filter = catchNode.Filter.Accept<LuaInvocationExpressionSyntax>(this);
           ifCondition = filter;
