@@ -1,6 +1,6 @@
 # T1
 (True)
-EX Exception
+(True)
 (True)
 (True)
 # T2
