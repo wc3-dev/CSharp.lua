@@ -1,0 +1,14 @@
+# T1
+EX Exception
+EX Exception
+EX Exception
+# T2
+(1)
+(2)
+(1)
+(4)
+(0)
+# T3
+EX ArgumentOutOfRangeException
+(1)
+(-1)

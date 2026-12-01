@@ -1,0 +1,15 @@
+# T1
+(aBc)
+(aBc)
+(aBc)
+(aBc)
+# T2
+(xaxbxcx)
+EX Exception
+(xaxbxcx)
+# T3
+(ac)
+(a%1b)
+(ba)
+(AbAB)
+(ac)

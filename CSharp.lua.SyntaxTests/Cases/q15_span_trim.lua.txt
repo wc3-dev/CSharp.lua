@@ -1,0 +1,8 @@
+# T1
+EX Exception
+EX Exception
+EX Exception
+# T2
+(bc)
+(b)
+EX Exception

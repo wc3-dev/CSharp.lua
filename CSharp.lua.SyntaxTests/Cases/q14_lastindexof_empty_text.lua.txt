@@ -1,0 +1,8 @@
+# T1
+EX ArgumentOutOfRangeException
+EX ArgumentOutOfRangeException
+(-1)
+# T2
+(2)
+EX ArgumentOutOfRangeException
+EX ArgumentOutOfRangeException

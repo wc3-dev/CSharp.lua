@@ -1,0 +1,15 @@
+# T1
+(  a )
+(a)
+# T2
+EX Exception
+(a )
+# T3
+EX Exception
+(  a)
+# T4
+(a)
+(a%)
+(^a)
+(a)
+(1)
