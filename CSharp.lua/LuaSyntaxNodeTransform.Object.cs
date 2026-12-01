@@ -1431,7 +1431,73 @@ namespace CSharpLua {
       return resultExpression;
     }
 
+    // An interpolated string given to a handler of the map's own ([InterpolatedStringHandler]) makes the handler and calls
+    // its AppendLiteral and AppendFormatted in the order written, each hole read when its turn comes, as C# does; written as
+    // a string, the handler was never made. It is done in a function of its own, called where the string stands, so that
+    // nothing runs before what C# runs first. A handler that takes the call's other arguments, or says by an out bool or
+    // its appends' bool to stop, is left as it was.
+    private bool TryBuildInterpolatedStringHandler(InterpolatedStringExpressionSyntax node, out LuaExpressionSyntax result) {
+      result = null;
+      var operation = semanticModel_.GetOperation(node);
+      while (operation is not null and not IInterpolatedStringHandlerCreationOperation && operation.Syntax == node) {
+        operation = operation.Parent;
+      }
+      if (operation is not IInterpolatedStringHandlerCreationOperation creation
+        || creation.HandlerCreationHasSuccessParameter
+        || creation.HandlerCreation is not IObjectCreationOperation { Constructor: { } constructor } handlerCreation
+        || !generator_.IsFromCode(constructor.ContainingType)
+        || creation.Content is not IInterpolatedStringOperation content
+        || handlerCreation.Arguments.Any(i => i.Value.ConstantValue is not { HasValue: true })) {
+        return false;
+      }
+
+      var appends = new List<IInvocationOperation>();
+      foreach (var part in content.Parts) {
+        if (part is not IInterpolatedStringAppendOperation { AppendCall: IInvocationOperation append } || !append.TargetMethod.ReturnsVoid) {
+          return false;
+        }
+        appends.Add(append);
+      }
+
+      var function = new LuaFunctionExpressionSyntax();
+      PushFunction(function);
+      var handler = GetTempIdentifier();
+      var creationInvocation = BuildObjectCreationInvocation(constructor, GetTypeName(constructor.ContainingType));
+      creationInvocation.AddArguments(handlerCreation.Arguments.Select(i => (LuaExpressionSyntax)GetLiteralExpression(i.Value.ConstantValue.Value)));
+      function.AddStatement(new LuaLocalVariableDeclaratorSyntax(handler, creationInvocation));
+      foreach (var append in appends) {
+        var method = append.TargetMethod;
+        var arguments = new List<LuaExpressionSyntax>();
+        foreach (var argument in append.Arguments.OrderBy(i => i.Parameter.Ordinal)) {
+          var value = argument.Value;
+          if (value.ConstantValue.HasValue) {
+            arguments.Add(GetLiteralExpression(value.ConstantValue.Value));
+          } else if (argument.ArgumentKind == ArgumentKind.DefaultValue) {
+            arguments.Add(LuaIdentifierNameSyntax.Nil);
+          } else {
+            while (value is IConversionOperation { IsImplicit: true } conversion && conversion.Operand.Syntax == value.Syntax) {
+              value = conversion.Operand;
+            }
+            arguments.Add(VisitExpression((ExpressionSyntax)value.Syntax));
+          }
+        }
+        if (!generator_.XmlMetaProvider.IsMethodIgnoreGeneric(method)) {
+          arguments.AddRange(method.TypeArguments.Select(i => GetTypeName(i)));
+        }
+        TryRemoveNilArgumentsAtTail(method, arguments);
+        var call = new LuaInvocationExpressionSyntax(handler.MemberAccess(GetMemberName(method.OriginalDefinition), true), arguments);
+        function.AddStatement(new LuaExpressionStatementSyntax(call));
+      }
+      function.AddStatement(new LuaReturnStatementSyntax(handler));
+      PopFunction();
+      result = new LuaInvocationExpressionSyntax(new LuaParenthesizedExpressionSyntax(function));
+      return true;
+    }
+
     public override LuaSyntaxNode VisitInterpolatedStringExpression(InterpolatedStringExpressionSyntax node) {
+      if (TryBuildInterpolatedStringHandler(node, out var handlerExpression)) {
+        return handlerExpression;
+      }
       if (node.StringStartToken.ValueText.Contains('@') || node.StringStartToken.Text.Contains("\"\"\"")) {
         return VisitFormatInterpolatedStringExpression(node);
       }
