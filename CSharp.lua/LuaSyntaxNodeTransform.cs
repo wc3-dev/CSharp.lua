@@ -416,9 +416,9 @@ namespace CSharpLua {
       if (typeDeclaration.IsNoneCtors) {
         var baseTypeSymbol = typeSymbol.BaseType;
         if (baseTypeSymbol != null) {
-          var isNeedCallBase = typeDeclaration.IsInitStatementExists
+          var isNeedCallBase = (typeDeclaration.IsInitStatementExists
             ? generator_.IsBaseExplicitCtorExists(baseTypeSymbol)
-            : generator_.HasStaticCtor(baseTypeSymbol);
+            : generator_.HasStaticCtor(baseTypeSymbol)) || IsImplicitBaseConstructorWithDefaults(typeSymbol);
           if (isNeedCallBase) {
             var baseCtorInvoke = BuildCallBaseConstructor(typeSymbol);
             if (baseCtorInvoke != null) {

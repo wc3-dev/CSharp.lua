@@ -44,6 +44,11 @@ namespace CSharpLua {
           ? BuildInvokeRefOrOut(node, invocation, refOrOutArguments)
           : invocation;
       } else {
+        // new Part { ... } with no brackets still gives the constructor's parameters their defaults.
+        var arguments = new List<LuaExpressionSyntax>();
+        CheckInvocationDefaultArguments(symbol, symbol.Parameters, arguments, new List<(NameColonSyntax, ExpressionSyntax)>(), node, true);
+        TryRemoveNilArgumentsAtTail(symbol, arguments);
+        invokeExpression.AddArguments(arguments);
         creationExpression = invokeExpression;
       }
       return creationExpression;
@@ -242,6 +247,14 @@ namespace CSharpLua {
     }
 
     public override LuaSyntaxNode VisitBracketedArgumentList(BracketedArgumentListSyntax node) {
+      // An indexer read through ?[ or set in an object initializer gives the parameters left out their defaults, as t[i] does.
+      if (node.Parent is ElementBindingExpressionSyntax or ImplicitElementAccessSyntax
+        && semanticModel_.GetSymbolInfo(node.Parent).Symbol is IPropertySymbol { IsIndexer: true } indexer
+        && indexer.Parameters.Length > node.Arguments.Count) {
+        var argumentList = new LuaArgumentListSyntax();
+        argumentList.Arguments.AddRange(BuildArgumentList(indexer, indexer.Parameters, node));
+        return argumentList;
+      }
       return BuildArgumentList(node.Arguments);
     }
 
@@ -463,20 +476,42 @@ namespace CSharpLua {
       return BuildCallBaseConstructor(typeSymbol, out int _);
     }
 
+    // The base constructor C# calls where a constructor names none, or a class has none of its own: the one that takes no
+    // argument, or else the one whose parameters can all be left out.
+    private static IMethodSymbol GetImplicitBaseConstructor(INamedTypeSymbol baseType) {
+      var ctors = baseType.InstanceConstructors;
+      return ctors.FirstOrDefault(i => i.Parameters.IsEmpty) ?? ctors.FirstOrDefault(i => i.Parameters.All(p => p.HasExplicitDefaultValue || p.IsParams));
+    }
+
     private LuaInvocationExpressionSyntax BuildCallBaseConstructor(INamedTypeSymbol typeSymbol, out int ctorCounter) {
       ctorCounter = 0;
       var baseType = typeSymbol.BaseType;
       if (baseType != null && !baseType.IsSystemObjectOrValueType()) {
+        var ctor = GetImplicitBaseConstructor(baseType);
         if (generator_.IsFromCode(baseType)) {
           if (baseType.InstanceConstructors.Length > 1) {
-            ctorCounter = 1;
+            ctorCounter = ctor != null ? GetConstructorIndex(ctor) : 1;
           }
         }
         var otherCtorInvoke = BuildCallBaseConstructor(typeSymbol, baseType, ctorCounter);
         otherCtorInvoke.AddArgument(LuaIdentifierNameSyntax.This);
+        // Its parameters left out are given their defaults, as at any call: Part(float scale = 1) is called with 1.
+        if (ctor is { Parameters.IsEmpty: false }) {
+          var arguments = new List<LuaExpressionSyntax>();
+          CheckInvocationDefaultArguments(ctor, ctor.Parameters, arguments, new List<(NameColonSyntax, ExpressionSyntax)>(), null, false);
+          TryRemoveNilArgumentsAtTail(ctor, arguments);
+          otherCtorInvoke.AddArguments(arguments);
+        }
         return otherCtorInvoke;
       }
       return null;
+    }
+
+    // Whether the base constructor C# calls for a class that has no constructor of its own takes parameters, which the
+    // Lua would leave nil if the class had no constructor to give their defaults.
+    private static bool IsImplicitBaseConstructorWithDefaults(INamedTypeSymbol typeSymbol) {
+      var baseType = typeSymbol.BaseType;
+      return baseType != null && !baseType.IsSystemObjectOrValueType() && GetImplicitBaseConstructor(baseType) is { Parameters.IsEmpty: false };
     }
 
     public override LuaSyntaxNode VisitConstructorDeclaration(ConstructorDeclarationSyntax node) {
