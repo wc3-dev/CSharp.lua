@@ -229,8 +229,9 @@ local StringBuilder = System.define("System.Text.StringBuilder", {
     this.Length = this.Length + repeatCount
     return this
   end,
-  AppendFormat = function (this, format, ...)
-    local value = format:Format(...)
+  -- string.Format, which passes over a provider given first.
+  AppendFormat = function (this, ...)
+    local value = string.Format(...)
     this[#this + 1] = value
     this.Length = this.Length + #value
     return this

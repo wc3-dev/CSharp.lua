@@ -390,7 +390,7 @@ local function selectTable(i, t)
   return t[i]
 end
 
-local function format(format, ...)
+local function formatArgs(format, ...)
   if format == nil then throw(ArgumentNullException()) end
   local len = select("#", ...)
   if len == 1 then
@@ -400,6 +400,17 @@ local function format(format, ...)
     end
   end
   return formatBuild(format, len, select, ...)
+end
+
+local function format(format, ...)
+  if type(format) ~= "string" and type((...)) == "string" then
+    -- shortcut: Format(provider, format, ...): the core has no cultures, and its CultureInfo.InvariantCulture is nil, so
+    -- a first argument that is no string, before one that is, is taken for the provider and passed over. A null format
+    -- given before a string argument (Format(null, "x")) is then formatted where .NET throws; revisit if the core gets
+    -- cultures.
+    return formatArgs(...)
+  end
+  return formatArgs(format, ...)
 end
 
 local function isNullOrEmpty(value)
