@@ -1407,6 +1407,15 @@ AnonymousType = defCls("System.AnonymousType", {
       end
     end
     return true
+  end,
+  -- Equal objects give equal codes, as Distinct, GroupBy and a Dictionary need: each member's code is added, so the
+  -- order pairs gives them in does not count.
+  GetHashCode = function (this)
+    local h = 0
+    for k, v in pairs(this) do
+      h = System.toInt32(h + hash(k) * 31 + hashObj(v))
+    end
+    return h
   end
 })
 
