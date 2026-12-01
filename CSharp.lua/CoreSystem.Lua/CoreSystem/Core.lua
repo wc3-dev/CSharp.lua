@@ -1560,12 +1560,24 @@ local function recordNotEquals(t, other)
   return not recordEquals(t, other)
 end
 
+-- A member's value: a field or auto-property is a key of the record, a property with a body its get method.
+local function recordMember(this, k)
+  local v = this[k]
+  if v == nil then
+    local get = this["get" .. k]
+    if type(get) == "function" then
+      v = get(this)
+    end
+  end
+  return v
+end
+
 local function recordPrintMembers(this, builder)
   local p = pack(this.__members__())
   local n = p.n
   for i = 2, n do
     local k = p[i]
-    local v = this[k]
+    local v = recordMember(this, k)
     builder:Append(k)
     builder:Append(" = ")
     if v ~= nil then
@@ -1585,25 +1597,12 @@ local function recordToString(this)
   local count = 3
   for i = 2, n do
     local k = p[i]
-    local v = this[k]
+    local v = recordMember(this, k)
     t[count] = k
     t[count + 1] = "="
-    if v ~= nil then
-      if i ~= n then
-        t[count + 2] = toString(v) .. ','
-      else
-        t[count + 2] = toString(v)
-      end
-    else
-      if i ~= n then
-        t[count + 2] = ','
-      end
-    end
-    if v == nil and i == n then
-      count = count + 2
-    else
-      count = count + 3
-    end
+    -- A null value is no text, so a last one leaves two spaces before the "}", as in .NET ("B =  }").
+    t[count + 2] = (v ~= nil and toString(v) or "") .. (i ~= n and "," or "")
+    count = count + 3
   end
   t[count] = "}"
   return tconcat(t, ' ')
