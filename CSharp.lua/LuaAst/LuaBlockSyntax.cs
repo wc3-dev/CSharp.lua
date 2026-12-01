@@ -36,7 +36,7 @@ namespace CSharpLua.LuaAst {
     internal void AddHeadVariable(LuaIdentifierNameSyntax name) {
       if (headVariables_ == null) {
         headVariables_ = new LuaLocalAreaSyntax();
-        Statements.Insert(0, headVariables_);
+        InsertAbove(0, headVariables_);
       }
       headVariables_.Variables.Add(name);
     }
@@ -44,7 +44,20 @@ namespace CSharpLua.LuaAst {
     // One with a value is declared on its own line, below the ones without.
     internal void AddHeadVariable(LuaIdentifierNameSyntax name, LuaExpressionSyntax value) {
       int index = headVariables_ == null ? 0 : Statements.IndexOf(headVariables_) + 1;
-      Statements.Insert(index + headValueCount_++, new LuaLocalVariableDeclaratorSyntax(name, value));
+      InsertAbove(index + headValueCount_++, new LuaLocalVariableDeclaratorSyntax(name, value));
+    }
+
+    // A head variable can be added after a using declaration of the block has been seen (by a local function or a loop's
+    // continue below it), and the using declaration's recorded index must still point at its statement.
+    private void InsertAbove(int index, LuaStatementSyntax statement) {
+      Statements.Insert(index, statement);
+      if (UsingDeclarations != null) {
+        for (int i = 0; i < UsingDeclarations.Count; ++i) {
+          if (UsingDeclarations[i] >= index) {
+            ++UsingDeclarations[i];
+          }
+        }
+      }
     }
 
     internal void AddStatement(LuaStatementSyntax statement) {

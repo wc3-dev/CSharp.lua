@@ -35,12 +35,14 @@ namespace CSharpLua {
       var invokeExpression = BuildObjectCreationInvocation(symbol, expression);
       if (node.ArgumentList != null) {
         var refOrOutArguments = new List<RefOrOutArgument>();
-        var arguments = BuildArgumentList(symbol, symbol.Parameters, node.ArgumentList, refOrOutArguments);
+        var writtenOrder = new WrittenOrderArguments();
+        var arguments = BuildArgumentList(symbol, symbol.Parameters, node.ArgumentList, refOrOutArguments, writtenOrder);
         TryRemoveNilArgumentsAtTail(symbol, arguments);
         invokeExpression.AddArguments(arguments);
+        var invocation = WrapInWrittenOrder(writtenOrder, invokeExpression, node);
         creationExpression = refOrOutArguments.Count > 0
-          ? BuildInvokeRefOrOut(node, invokeExpression, refOrOutArguments)
-          : invokeExpression;
+          ? BuildInvokeRefOrOut(node, invocation, refOrOutArguments)
+          : invocation;
       } else {
         creationExpression = invokeExpression;
       }
@@ -251,7 +253,13 @@ namespace CSharpLua {
       ISymbol symbol = semanticModel_.GetSymbolInfo(node).Symbol;
       Contract.Assert(symbol != null);
       if (symbol.Kind == SymbolKind.Method) {
-        return GetMethodNameExpression((IMethodSymbol)symbol, node, false);
+        var methodSymbol = (IMethodSymbol)symbol;
+        // A local function given its type arguments (Pick<int>(1, 2)) is the Lua local its declaration writes, as it is
+        // when they are inferred; it is no member of the type.
+        if (methodSymbol.MethodKind == MethodKind.LocalFunction) {
+          return GetLocalMethodName(methodSymbol, node);
+        }
+        return GetMethodNameExpression(methodSymbol, node, false);
       }
       return GetTypeName(symbol);
     }
@@ -515,13 +523,22 @@ namespace CSharpLua {
         if (otherCtorInvoke != null) {
           otherCtorInvoke.AddArgument(LuaIdentifierNameSyntax.This);
           var refOrOutArguments = new List<RefOrOutArgument>();
-          var arguments = BuildArgumentList(initializerSymbol, initializerSymbol.Parameters, node.Initializer.ArgumentList, refOrOutArguments);
+          var writtenOrder = new WrittenOrderArguments();
+          var arguments = BuildArgumentList(initializerSymbol, initializerSymbol.Parameters, node.Initializer.ArgumentList, refOrOutArguments, writtenOrder);
           TryRemoveNilArgumentsAtTail(initializerSymbol, arguments);
           otherCtorInvoke.AddArguments(arguments);
+          var invocation = writtenOrder.Wrap(otherCtorInvoke);
+          if (!writtenOrder.IsEmpty) {
+            // It starts with a bracket (see WrapInWrittenOrder).
+            var prev = function.Body.Statements.FindLast(i => !i.IsNoCode());
+            if (prev != null) {
+              prev.ForceSemicolon = true;
+            }
+          }
           if (refOrOutArguments.Count == 0) {
-            function.AddStatement(otherCtorInvoke);
+            function.AddStatement(invocation);
           } else {
-            var newExpression = BuildInvokeRefOrOut(node.Initializer, otherCtorInvoke, refOrOutArguments);
+            var newExpression = BuildInvokeRefOrOut(node.Initializer, invocation, refOrOutArguments);
             function.AddStatement(newExpression);
           }
         }
