@@ -5555,7 +5555,10 @@ namespace CSharpLua {
     }
 
     private bool IsNullableTypeUserDefinedOperator(BinaryExpressionSyntax node, IMethodSymbol methodSymbol, out LuaExpressionSyntax result) {
-      if (IsNullableType(node, out bool isLeftNullable, out bool isRightNullable)) {
+      // An operator whose parameters take the nullables themselves (Vector? a, int? b) is no lifted one: C# calls it with
+      // the null, and it answers.
+      bool isLifted = semanticModel_.GetOperation(node) is not Microsoft.CodeAnalysis.Operations.IBinaryOperation { IsLifted: false };
+      if (isLifted && IsNullableType(node, out bool isLeftNullable, out bool isRightNullable)) {
         var arguments = new List<Func<LuaExpressionSyntax>>();
         var identifiers = new List<LuaExpressionSyntax>();
         if (isLeftNullable) {
