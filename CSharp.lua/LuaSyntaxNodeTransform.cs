@@ -3036,7 +3036,8 @@ namespace CSharpLua {
           }
           case SymbolKind.Property:
           case SymbolKind.Event: {
-            if (!generator_.IsPropertyFieldOrEventField(symbol)) {
+            // A private static auto-property or field-like event is kept, as a private static field is, only in a local.
+            if (!generator_.IsPropertyFieldOrEventField(symbol) || symbol.IsPrivate()) {
               isOnlyName = true;
             }
             break;
