@@ -1854,12 +1854,16 @@ namespace CSharpLua {
       }
     }
 
-    private LuaExpressionSyntax BuildNumberNullableExpression(LuaExpressionSyntax left, LuaExpressionSyntax right, string operatorToken, bool isLeftNullable, bool isRightNullable, LuaIdentifierNameSyntax method) {
+    /// <param name="rightOf">What the right side is turned into once it is known not to be nil.</param>
+    private LuaExpressionSyntax BuildNumberNullableExpression(LuaExpressionSyntax left, LuaExpressionSyntax right, string operatorToken, bool isLeftNullable, bool isRightNullable, LuaIdentifierNameSyntax method, Func<LuaExpressionSyntax, LuaExpressionSyntax> rightOf = null) {
       if (left.IsNil() || right.IsNil()) {
         return LuaIdentifierLiteralExpressionSyntax.Nil;
       }
 
       var identifiers = BuildNumberNullableIdentifiers(ref left, ref right, isLeftNullable, isRightNullable);
+      if (rightOf != null) {
+        right = rightOf(right);
+      }
       LuaExpressionSyntax expression;
       if (method != null) {
         expression = new LuaInvocationExpressionSyntax(method, left, right);
@@ -1870,14 +1874,48 @@ namespace CSharpLua {
       return identifiers.Aggregate((x, y) => x.And(y)).And(expression);
     }
 
-    private LuaExpressionSyntax BuildNumberNullableAssignment(LuaExpressionSyntax left, LuaExpressionSyntax right, string operatorToken, bool isLeftNullable, bool isRightNullable, LuaIdentifierNameSyntax method) {
+    private LuaExpressionSyntax BuildNumberNullableAssignment(LuaExpressionSyntax left, LuaExpressionSyntax right, string operatorToken, bool isLeftNullable, bool isRightNullable, LuaIdentifierNameSyntax method, Func<LuaExpressionSyntax, LuaExpressionSyntax> rightOf = null) {
       if (left is LuaPropertyAdapterExpressionSyntax propertyAdapter) {
         Contract.Assert(propertyAdapter.IsProperty);
-        propertyAdapter.ArgumentList.AddArgument(BuildNumberNullableExpression(propertyAdapter.GetCloneOfGet(), right, operatorToken, isLeftNullable, isRightNullable, method));
+        propertyAdapter.ArgumentList.AddArgument(BuildNumberNullableExpression(propertyAdapter.GetCloneOfGet(), right, operatorToken, isLeftNullable, isRightNullable, method, rightOf));
         return propertyAdapter;
       }
 
-      return left.Assignment(BuildNumberNullableExpression(left, right, operatorToken, isLeftNullable, isRightNullable, method));
+      return left.Assignment(BuildNumberNullableExpression(left, right, operatorToken, isLeftNullable, isRightNullable, method, rightOf));
+    }
+
+    // Whether the count of a shift is a constant from 0 to 31, which C# and Lua shift alike by.
+    private bool IsShiftCountBelow32(ExpressionSyntax countNode) {
+      return semanticModel_.GetConstantValue(countNode) is { HasValue: true, Value: int count } && count is >= 0 and < 32;
+    }
+
+    // C# takes the count of an int's shift mod 32, Lua does not (a count of its integer's width or more gives 0): a
+    // constant count is folded, another is written count & 31.
+    private LuaExpressionSyntax BuildShiftCount(ExpressionSyntax countNode, LuaExpressionSyntax count) {
+      if (semanticModel_.GetConstantValue(countNode) is { HasValue: true, Value: int value }) {
+        return (LuaNumberLiteralExpressionSyntax)(value & 31);
+      }
+      return count.Binary(LuaSyntaxNode.Tokens.BitAnd, (LuaNumberLiteralExpressionSyntax)31).Parenthesized();
+    }
+
+    // An int's << whose count is not a constant from 0 to 31.
+    private LuaExpressionSyntax BuildIntLeftShiftExpression(BinaryExpressionSyntax node) {
+      if (IsNullableType(node, out bool isLeftNullable, out bool isRightNullable)) {
+        var left = node.Left.AcceptExpression(this);
+        var right = node.Right.AcceptExpression(this);
+        return BuildNumberNullableExpression(left, right, LuaSyntaxNode.Tokens.ShiftLeft, isLeftNullable, isRightNullable, null, count => BuildShiftCount(node.Right, count));
+      }
+      return VisitExpression(node.Left).Binary(LuaSyntaxNode.Tokens.ShiftLeft, BuildShiftCount(node.Right, VisitExpression(node.Right)));
+    }
+
+    // The same for <<=.
+    private LuaExpressionSyntax BuildIntLeftShiftAssignmentExpression(ExpressionSyntax leftNode, ExpressionSyntax rightNode) {
+      var left = leftNode.AcceptExpression(this);
+      var right = rightNode.AcceptExpression(this);
+      if (IsNullableType(leftNode, rightNode, out bool isLeftNullable, out bool isRightNullable)) {
+        return BuildNumberNullableAssignment(left, right, LuaSyntaxNode.Tokens.ShiftLeft, isLeftNullable, isRightNullable, null, count => BuildShiftCount(rightNode, count));
+      }
+      return BuildCommonAssignmentExpression(left, BuildShiftCount(rightNode, right), LuaSyntaxNode.Tokens.ShiftLeft, rightNode, null);
     }
 
     private bool IsNullableType(ExpressionSyntax leftNode, ExpressionSyntax rightNode, out bool isLeftNullable, out bool isRightNullable) {
@@ -1994,9 +2032,28 @@ namespace CSharpLua {
                   }
 
                   return BuildBinaryInvokeAssignmentExpression(leftNode, rightNode, method);
+                } else if (isLeftShift && containingType.SpecialType == SpecialType.System_Int32 && !IsShiftCountBelow32(rightNode)) {
+                  return BuildIntLeftShiftAssignmentExpression(leftNode, rightNode);
                 } else if (IsPreventDebug && IsNullableAssignmentExpression(leftNode, rightNode, isLeftShift ? LuaSyntaxNode.Tokens.ShiftLeft : LuaSyntaxNode.Tokens.ShiftRight, out var result)) {
                   return result;
                 }
+              }
+              break;
+            }
+            case SyntaxKind.UnsignedRightShiftAssignmentExpression: {
+              if (containingType.IsIntegerType(false)) {
+                // As >>> (see BuildNumberBinaryExpression).
+                if (IsLuaClassic || containingType.SpecialType == SpecialType.System_Int32) {
+                  var method = containingType.SpecialType == SpecialType.System_Int32 ? LuaIdentifierNameSyntax.ShiftRightLogical : LuaIdentifierNameSyntax.ShiftRight;
+                  if (IsNullableAssignmentExpression(leftNode, rightNode, null, out var result, method)) {
+                    return result;
+                  }
+                  return BuildBinaryInvokeAssignmentExpression(leftNode, rightNode, method);
+                }
+                if (IsPreventDebug && IsNullableAssignmentExpression(leftNode, rightNode, LuaSyntaxNode.Tokens.ShiftRight, out var nullableResult)) {
+                  return nullableResult;
+                }
+                return BuildCommonAssignmentExpression(leftNode, rightNode, LuaSyntaxNode.Tokens.ShiftRight, null);
               }
               break;
             }
@@ -2035,6 +2092,7 @@ namespace CSharpLua {
         case SyntaxKind.ModuloAssignmentExpression:
         case SyntaxKind.LeftShiftAssignmentExpression:
         case SyntaxKind.RightShiftAssignmentExpression:
+        case SyntaxKind.UnsignedRightShiftAssignmentExpression:
           resultExpression = BuildNumberAssignmentExpression(node, leftNode, rightNode, kind);
           break;
 
@@ -5305,9 +5363,28 @@ namespace CSharpLua {
                   }
 
                   return BuildBinaryInvokeExpression(node, method);
+                } else if (isLeftShift && containingType.SpecialType == SpecialType.System_Int32 && !IsShiftCountBelow32(node.Right)) {
+                  return BuildIntLeftShiftExpression(node);
                 } else if (IsPreventDebug && IsNullableBinaryExpression(node, operatorToken, out var result)) {
                   return result;
                 }
+              }
+              break;
+            }
+            case SyntaxKind.UnsignedRightShiftExpression: {
+              if (containingType.IsIntegerType(false)) {
+                // An int's >>> shifts its 32 bits; any other's is Lua's >>, which shifts in zeros too.
+                if (IsLuaClassic || containingType.SpecialType == SpecialType.System_Int32) {
+                  var method = containingType.SpecialType == SpecialType.System_Int32 ? LuaIdentifierNameSyntax.ShiftRightLogical : LuaIdentifierNameSyntax.ShiftRight;
+                  if (IsNullableBinaryExpression(node, null, out var result, method)) {
+                    return result;
+                  }
+                  return BuildBinaryInvokeExpression(node, method);
+                }
+                if (IsPreventDebug && IsNullableBinaryExpression(node, LuaSyntaxNode.Tokens.ShiftRight, out var nullableResult)) {
+                  return nullableResult;
+                }
+                return BuildBinaryExpression(node, LuaSyntaxNode.Tokens.ShiftRight);
               }
               break;
             }
@@ -5336,6 +5413,7 @@ namespace CSharpLua {
         case SyntaxKind.ModuloExpression:
         case SyntaxKind.LeftShiftExpression:
         case SyntaxKind.RightShiftExpression:
+        case SyntaxKind.UnsignedRightShiftExpression:
         case SyntaxKind.LessThanExpression:
         case SyntaxKind.LessThanOrEqualExpression:
         case SyntaxKind.GreaterThanExpression:
