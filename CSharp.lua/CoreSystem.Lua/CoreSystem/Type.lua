@@ -219,10 +219,13 @@ Type = System.define("System.Type", {
   getName = function (this)
     local name = this.name
     if name == nil then
+      -- What follows the namespace and the types it is nested in, without a generic type's arguments, as in .NET:
+      -- Inner of Outer+Inner, Box`1 of N.Box`1[System.Int32].
       local clsName = this[1].__name__
-      local pattern = isGenericName(clsName) and "^.*()%.(.*)%[.+%]$" or "^.*()%.(.*)$"
-      name = clsName:gsub(pattern, "%2")
-      name = name:match("^.*%+(.*)$") or name  -- a nested type's own name: Inner of Case+Inner
+      if isGenericName(clsName) then
+        clsName = clsName:match("^[^%[]*")
+      end
+      name = clsName:match("[^%.%+]*$")
       this.name = name
     end
     return name

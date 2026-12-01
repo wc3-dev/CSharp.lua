@@ -1407,6 +1407,15 @@ AnonymousType = defCls("System.AnonymousType", {
       end
     end
     return true
+  end,
+  -- Equal objects give equal codes, as Distinct, GroupBy and a Dictionary need: each member's code is added, so the
+  -- order pairs gives them in does not count.
+  GetHashCode = function (this)
+    local h = 0
+    for k, v in pairs(this) do
+      h = System.toInt32(h + hash(k) * 31 + hashObj(v))
+    end
+    return h
   end
 })
 
@@ -1560,12 +1569,24 @@ local function recordNotEquals(t, other)
   return not recordEquals(t, other)
 end
 
+-- A member's value: a field or auto-property is a key of the record, a property with a body its get method.
+local function recordMember(this, k)
+  local v = this[k]
+  if v == nil then
+    local get = this["get" .. k]
+    if type(get) == "function" then
+      v = get(this)
+    end
+  end
+  return v
+end
+
 local function recordPrintMembers(this, builder)
   local p = pack(this.__members__())
   local n = p.n
   for i = 2, n do
     local k = p[i]
-    local v = this[k]
+    local v = recordMember(this, k)
     builder:Append(k)
     builder:Append(" = ")
     if v ~= nil then
@@ -1585,25 +1606,12 @@ local function recordToString(this)
   local count = 3
   for i = 2, n do
     local k = p[i]
-    local v = this[k]
+    local v = recordMember(this, k)
     t[count] = k
     t[count + 1] = "="
-    if v ~= nil then
-      if i ~= n then
-        t[count + 2] = toString(v) .. ','
-      else
-        t[count + 2] = toString(v)
-      end
-    else
-      if i ~= n then
-        t[count + 2] = ','
-      end
-    end
-    if v == nil and i == n then
-      count = count + 2
-    else
-      count = count + 3
-    end
+    -- A null value is no text, so a last one leaves two spaces before the "}", as in .NET ("B =  }").
+    t[count + 2] = (v ~= nil and toString(v) or "") .. (i ~= n and "," or "")
+    count = count + 3
   end
   t[count] = "}"
   return tconcat(t, ' ')
