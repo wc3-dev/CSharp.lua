@@ -31,8 +31,8 @@
     <PackageReleaseNotes></PackageReleaseNotes>
 
     <PackageId>Moonwell.CSharpLua.CoreSystem</PackageId>
-    <Version>2.0.3-moonwell.16</Version>
-    <FileVersion>2.0.3.16</FileVersion>
+    <Version>2.0.3-moonwell.17</Version>
+    <FileVersion>2.0.3.17</FileVersion>
     <AssemblyVersion>2.0</AssemblyVersion>
   </PropertyGroup>
 
