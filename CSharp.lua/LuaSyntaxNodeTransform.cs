@@ -1290,7 +1290,8 @@ namespace CSharpLua {
       if (!symbol.IsAbstract && !symbol.IsExtern && !generator_.HasCSharpLuaAttribute(symbol.GetDeclaringSyntaxNode(), LuaDocumentStatement.AttributeFlags.Ignore)) {
         var attributes = BuildAttributes(node.AttributeLists);
         bool isStatic = symbol.IsStatic;
-        bool isPrivate = symbol.IsPrivate() && symbol.ExplicitInterfaceImplementations.IsEmpty;
+        // A private event a nested type of a generic one reads through its type is made public, as a property is.
+        bool isPrivate = generator_.IsPrivate(symbol) && symbol.ExplicitInterfaceImplementations.IsEmpty;
         var eventName = GetMemberName(symbol);
         PropertyMethodResult addMethod = null;
         PropertyMethodResult removeMethod = null;
@@ -2945,6 +2946,27 @@ namespace CSharpLua {
       return expression;
     }
 
+    private enum OwnGenericTypeAccess { None, InType, InNestedType }
+
+    // A static member of a generic type named through the type with its own type parameters (Pool<T>.Take(), Pool<T>.count)
+    // inside it, or inside a type nested in it, is the member the bare name is. Named so, it was read from the type's table,
+    // which does not hold what the type keeps only in a local: a static method was given the type as its first argument, and
+    // a private static field read nil. Named with other type arguments (Pool<int>.count), it is another type's.
+    private OwnGenericTypeAccess GetOwnGenericTypeAccess(ISymbol symbol, ExpressionSyntax expression) {
+      if (!symbol.IsStatic || symbol.ContainingType is not { IsGenericType: true } containingType
+        || !containingType.EQ(containingType.OriginalDefinition)
+        || expression is not (GenericNameSyntax or MemberAccessExpressionSyntax { Name: GenericNameSyntax } or QualifiedNameSyntax { Right: GenericNameSyntax } or AliasQualifiedNameSyntax { Name: GenericNameSyntax })
+        || !containingType.EQ(semanticModel_.GetSymbolInfo(expression).Symbol)) {
+        return OwnGenericTypeAccess.None;
+      }
+      for (var type = CurTypeSymbol?.OriginalDefinition; type != null; type = type.ContainingType) {
+        if (type.EQ(containingType)) {
+          return type.EQ(CurTypeSymbol.OriginalDefinition) ? OwnGenericTypeAccess.InType : OwnGenericTypeAccess.InNestedType;
+        }
+      }
+      return OwnGenericTypeAccess.None;
+    }
+
     private LuaExpressionSyntax BuildMemberAccessExpression(ISymbol symbol, ExpressionSyntax node) {
       bool isExtensionMethod = symbol.Kind == SymbolKind.Method && ((IMethodSymbol)symbol).IsExtensionMethod;
       if (isExtensionMethod) {
@@ -3072,7 +3094,23 @@ namespace CSharpLua {
         return new LuaInternalMethodExpressionSyntax(baseExpression.MemberAccess(nameExpression));
       }
 
-      if (symbol.IsStatic && node.Expression.IsKind(SyntaxKind.IdentifierName) && CurTypeSymbol.IsContainsInternalSymbol(symbol)) {
+      // Pool<T>.count inside a type nested in Pool<T> is written as Pool<T>'s public member is, which a type nested in a
+      // generic one reads through the type (the bare name is so too): a private one is made public for it.
+      var ownGenericTypeAccess = GetOwnGenericTypeAccess(symbol, node.Expression);
+      if (ownGenericTypeAccess == OwnGenericTypeAccess.InNestedType && symbol.IsPrivate()) {
+        generator_.AddForcePublicSymbol(symbol);
+        // A private property or event with accessors, which the name alone would name through its type, is read as a public
+        // one is.
+        if ((symbol is IPropertySymbol property ? !IsPropertyTemplate(property) : symbol is IEventSymbol) && !generator_.IsPropertyFieldOrEventField(symbol)) {
+          var accessor = new LuaPropertyAdapterExpressionSyntax(new LuaPropertyOrEventIdentifierNameSyntax(symbol.Kind == SymbolKind.Property, GetMemberName(symbol)));
+          return BuildFieldOrPropertyMemberAccessExpression(BuildMemberAccessExpression(symbol, node.Expression), accessor, true);
+        }
+      }
+
+      if (symbol.IsStatic && ((node.Expression.IsKind(SyntaxKind.IdentifierName) && CurTypeSymbol.IsContainsInternalSymbol(symbol)) || ownGenericTypeAccess == OwnGenericTypeAccess.InType)) {
+        // Inside a generic type, a private member a type nested in it reads has been made public (the nested types are
+        // written first), and is read as a public one is.
+        bool isPrivate = ownGenericTypeAccess == OwnGenericTypeAccess.InType ? generator_.IsPrivate(symbol) : symbol.IsPrivate();
         bool isOnlyName = false;
         switch (symbol.Kind) {
           case SymbolKind.Method: {
@@ -3082,13 +3120,13 @@ namespace CSharpLua {
           case SymbolKind.Property:
           case SymbolKind.Event: {
             // A private static auto-property or field-like event is kept, as a private static field is, only in a local.
-            if (!generator_.IsPropertyFieldOrEventField(symbol) || symbol.IsPrivate()) {
+            if (!generator_.IsPropertyFieldOrEventField(symbol) || isPrivate) {
               isOnlyName = true;
             }
             break;
           }
           case SymbolKind.Field: {
-            if (symbol.IsPrivate()) {
+            if (isPrivate) {
               isOnlyName = true;
             }
             break;
