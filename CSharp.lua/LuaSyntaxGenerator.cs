@@ -1595,9 +1595,9 @@ namespace CSharpLua {
         classTypes_.Add(typeSymbol);
       }
 
+      // A record's nested types are the program's types too, as a class's are.
       public override void VisitRecordDeclaration(RecordDeclarationSyntax node) {
-        var typeSymbol = GetDeclaredSymbol(node);
-        classTypes_.Add(typeSymbol);
+        VisitBaseTypeDeclaration(node, node.Members);
       }
 
       private void Check() {
