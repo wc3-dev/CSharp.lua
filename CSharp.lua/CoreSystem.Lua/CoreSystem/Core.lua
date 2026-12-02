@@ -369,11 +369,19 @@ local function defGeneric(name, kind, cls, generic, ...)
       local class, super  = cls(...)
       t = class or {}
       t[genericClassKey] = genericClass
+      -- The generic types the class names with its type parameters (Pool<T> for its nested Slot, and Slot for Pool), which
+      -- it sets once it is kept: made while it was made, one that names it back made it anew without end.
+      local imports = t.__imports__
+      t.__imports__ = nil
+      -- Kept before its base list is read, which may name it: Money<T> : IEquatable<Money<T>>, a generic record.
+      gt[gk] = t
       defCore(genericName(genericBaseName, ...), kind, t, true)
       if generic then
         setmetatable(t, super or generic)
       end
-      gt[gk] = t
+      if imports then
+        imports()
+      end
     end
     return t
   end

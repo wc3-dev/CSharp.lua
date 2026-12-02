@@ -627,6 +627,18 @@ namespace CSharpLua.LuaAst {
     private void CheckGenericUsingDeclares(LuaBlockSyntax body) {
       if (genericUsingDeclares_.Count > 0) {
         genericUsingDeclares_.Sort();
+        if (typeParameters_.Count > 0) {
+          // The generic types a generic class names with its type parameters are set once the class is kept (the core
+          // calls __imports__ then): set while it was made, one that names the class back (its nested type, or a type it
+          // and another name each other) made it anew without end.
+          var imports = new LuaFunctionExpressionSyntax();
+          foreach (var import in genericUsingDeclares_) {
+            local_.Variables.Add(import.NewName);
+            imports.AddStatement(((LuaExpressionSyntax)import.NewName).Assignment(import.InvocationExpression));
+          }
+          AddResultTable(LuaIdentifierNameSyntax.GenericImports, imports);
+          return;
+        }
         foreach (var import in genericUsingDeclares_) {
           body.AddStatement(new LuaLocalVariableDeclaratorSyntax(import.NewName, import.InvocationExpression));
         }
