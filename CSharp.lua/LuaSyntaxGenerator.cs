@@ -1595,9 +1595,9 @@ namespace CSharpLua {
         classTypes_.Add(typeSymbol);
       }
 
+      // A record's nested types are the program's types too, as a class's are.
       public override void VisitRecordDeclaration(RecordDeclarationSyntax node) {
-        var typeSymbol = GetDeclaredSymbol(node);
-        classTypes_.Add(typeSymbol);
+        VisitBaseTypeDeclaration(node, node.Members);
       }
 
       private void Check() {
@@ -1660,7 +1660,9 @@ namespace CSharpLua {
       private void CheckTypeName(INamedTypeSymbol type) {
         string name = type.Name;
         if (type.TypeParameters.IsEmpty) {
-          if (LuaSyntaxNode.IsReservedWord(name)) {
+          // A nested type is kept in its outer type's table, where one named like a key of the core (__index, class,
+          // __name__) took the key's place.
+          if (LuaSyntaxNode.IsReservedWord(name) || (type.ContainingType != null && LuaSyntaxNode.IsMethodReservedWord(name))) {
             RefactorTypeName(type, name, 1);
             return;
           }

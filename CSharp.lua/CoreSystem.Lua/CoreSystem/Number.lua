@@ -753,7 +753,15 @@ local function parseDouble(s)
   if v == nil then
     return nil, 2
   end
-  return v + 0.0  -- a float or double: tonumber("3") is an integer
+  -- A float or double: tonumber("3") is an integer. A float is given back as it is, as adding 0.0 to -0.0 makes 0.0; an
+  -- integer 0 written with a sign ("-0") is -0.0, as on .NET.
+  if mtype(v) == "integer" then
+    if v == 0 and sfind(s, "^%s*%-") then
+      return -0.0
+    end
+    return v + 0.0
+  end
+  return v
 end
 
 local function parseDoubleWithException(s)

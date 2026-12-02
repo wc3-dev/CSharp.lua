@@ -35,9 +35,11 @@ local function getMembers(cls)
   local members = membersOf[cls]
   if members == nil then
     members = {}
+    -- A member named like a key of the core (class, __name__) is kept under another name, its C# name in __memberNames__.
+    local names = cls.__memberNames__
     for k, v in pairs(cls) do
       if type(v) == "number" then
-        members[#members + 1] = { k, v }
+        members[#members + 1] = { names and names[k] or k, v }
       end
     end
     table.sort(members, function (a, b)
@@ -126,12 +128,12 @@ local function tryParseEnum(enumType, value, ignoreCase)
   end
   local i, j, s, r = 1
   while true do
-    i, j, s = value:find("%s*(%a+)%s*", i)
+    i, j, s = value:find("%s*([%a_][%w_]*)%s*", i)  -- a name may hold digits and _ (Level2, __name__)
     if not i then
       return
     end
-    for k, v in pairs(cls) do
-      local k = k
+    for _, member in ipairs(getMembers(cls)) do
+      local k, v = member[1], member[2]
       if ignoreCase then
         k = k:lower()
       end
@@ -195,7 +197,13 @@ System.define("System.Enum", {
     if cls.class ~= "E" then throw(ArgumentException("Arg_MustBeEnum")) end
     local t = type(value)
     if t == "string" then
-      return cls[value] ~= nil
+      -- By the members' names: the type's own keys (class, __name__) are no members.
+      for _, member in ipairs(getMembers(cls)) do
+        if member[1] == value then
+          return true
+        end
+      end
+      return false
     elseif t == "number" then
       for _, v in pairs(cls) do
         if v == value then

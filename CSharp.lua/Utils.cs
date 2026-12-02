@@ -1024,12 +1024,18 @@ namespace CSharpLua {
         }
 
         FillExternalTypeName(sb, externalType, funcOfNamespace, funcOfTypeName);
-        string typeName = funcOfTypeName?.Invoke(typeSymbol) ?? externalType.Name;
-        sb.Append(typeName);
-        int typeParametersCount = externalType.TypeParameters.Length;
-        if (typeParametersCount > 0) {
-          sb.Append('_');
-          sb.Append(typeParametersCount);
+        // The outer type's own name, or the other it is given in Lua (as the type itself is named below); this asked for the
+        // nested type's, so a renamed nested type was named twice (Outer.__index_ became __index_.__index_).
+        string typeName = funcOfTypeName?.Invoke(externalType);
+        if (typeName != null) {
+          sb.Append(typeName);
+        } else {
+          sb.Append(externalType.Name);
+          int typeParametersCount = externalType.TypeParameters.Length;
+          if (typeParametersCount > 0) {
+            sb.Append('_');
+            sb.Append(typeParametersCount);
+          }
         }
         sb.Append('.');
       } else {
