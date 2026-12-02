@@ -90,6 +90,7 @@ namespace CSharpLua.LuaAst {
     public static readonly LuaIdentifierNameSyntax NullableClone = "System.Nullable.clone";
     public static readonly LuaIdentifierNameSyntax CopyThis = "__copy__";
     public static readonly LuaIdentifierNameSyntax RecordMembers = "__members__";
+    public static readonly LuaIdentifierNameSyntax RecordMemberNames = "__memberNames__";
     public static readonly LuaIdentifierNameSyntax DateTime = "System.DateTime";
     public static readonly LuaIdentifierNameSyntax TimeSpan = "System.TimeSpan";
     public static readonly LuaIdentifierNameSyntax AnonymousType = "System.AnonymousType";

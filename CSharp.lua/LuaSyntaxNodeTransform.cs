@@ -469,7 +469,7 @@ namespace CSharpLua {
     }
 
     private void BuildParameterCtor(INamedTypeSymbol typeSymbol, LuaTypeDeclarationSyntax typeDeclaration, TypeDeclarationSyntax node) {
-      bool isRecord = node.IsKind(SyntaxKind.RecordDeclaration);
+      bool isRecord = typeSymbol.IsRecord;
       var parameterList = node!.ParameterList.Accept<LuaParameterListSyntax>(this);
       var function = new LuaConstructorAdapterExpressionSyntax();
       function.AddParameter(LuaIdentifierNameSyntax.This);
@@ -482,7 +482,7 @@ namespace CSharpLua {
         foreach (var p in ctor.Parameters) {
           if (index < parameterList.Parameters.Count) {
             var parameterName = parameterList.Parameters[index];
-            var fieldName = isRecord ? parameterName : GetPrimaryParameterField(typeSymbol, p.Name, parameterName);
+            var fieldName = isRecord ? GetRecordParameterField(typeSymbol, p.Name, parameterName) : GetPrimaryParameterField(typeSymbol, p.Name, parameterName);
             LuaStatementSyntax keep = LuaIdentifierNameSyntax.This.MemberAccess(fieldName).Assignment(parameterName);
             function.AddStatement(keep);
             function.InitAfter = keep;
@@ -519,13 +519,31 @@ namespace CSharpLua {
     }
 
     // The field a class keeps a primary constructor's parameter in: the parameter's name, or, when a base class has a member
-    // or a primary constructor parameter of that name, which would be the same Lua field, the name and the class's.
+    // or a primary constructor parameter of that name, which would be the same Lua field, the name and the class's. So is a
+    // name the core keeps in a type's table (base, static, __metadata__, ...): the field's default is put in the class's
+    // table, where it took the key's place.
     private static LuaIdentifierNameSyntax GetPrimaryParameterField(INamedTypeSymbol type, string name, LuaIdentifierNameSyntax luaName) {
+      if (LuaSyntaxNode.IsMethodReservedWord(luaName.ValueText)) {
+        return luaName.ValueText + "_" + type.Name;
+      }
       for (var baseType = type.BaseType; baseType != null && !baseType.IsSystemObjectOrValueType(); baseType = baseType.BaseType) {
         bool hasParameter = baseType.DeclaringSyntaxReferences.Select(i => i.GetSyntax()).OfType<TypeDeclarationSyntax>()
           .Any(i => i.ParameterList != null && i.ParameterList.Parameters.Any(p => p.Identifier.ValueText == name));
         if (hasParameter || !baseType.GetMembers(name).IsEmpty) {
           return luaName.ValueText + "_" + type.Name;
+        }
+      }
+      return luaName;
+    }
+
+    // The field a record keeps a positional parameter in: that of the property (or field) of its name, the record's own or a
+    // base record's, under the member's Lua name. The parameter's own Lua name may be another: one named like a local of the
+    // code around the record is renamed as a local is, and a member named like a key of the core is renamed as a member is.
+    private LuaIdentifierNameSyntax GetRecordParameterField(INamedTypeSymbol type, string name, LuaIdentifierNameSyntax luaName) {
+      for (var t = type; t != null && !t.IsSystemObjectOrValueType(); t = t.BaseType) {
+        var member = t.GetMembers(name).FirstOrDefault(i => i is IPropertySymbol or IFieldSymbol);
+        if (member != null) {
+          return GetMemberName(member);
         }
       }
       return luaName;
@@ -549,11 +567,34 @@ namespace CSharpLua {
         records.Insert(0, type);
       }
       var properties = records.SelectMany(record => record.GetMembers().OfType<IPropertySymbol>().Skip(record.IsReferenceType ? 1 : 0));
+      var members = properties.GroupBy(i => i.Name).Select(i => (Name: i.Key, LuaName: GetMemberName(i.First()), Symbol: i.First())).ToList();
       var expressions = new List<LuaExpressionSyntax> { typeSymbol.Name.ToStringLiteral() };
-      expressions.AddRange(properties.GroupBy(i => i.Name).Select(i => GetMemberName(i.First()).ToStringLiteral()));
+      expressions.AddRange(members.Select(i => i.LuaName.ToStringLiteral()));
       var function = new LuaFunctionExpressionSyntax();
       function.AddStatement(new LuaReturnStatementSyntax(expressions));
       typeDeclaration.AddMethod(LuaIdentifierNameSyntax.RecordMembers, function, false);
+
+      // A member given another name in Lua (one named like a key of the core, base or __index, which is settled once all
+      // the code is read) is shown by its C# name: ToString reads the names from __memberNames__, which only such a record
+      // has.
+      if (members.Any(i => generator_.IsNeedRefactorName(i.Symbol.OriginalDefinition))) {
+        var names = new List<LuaExpressionSyntax> { typeSymbol.Name.ToStringLiteral() };
+        names.AddRange(members.Select(i => i.Name.ToStringLiteral()));
+        var namesFunction = new LuaFunctionExpressionSyntax();
+        namesFunction.AddStatement(new LuaReturnStatementSyntax(names));
+        typeDeclaration.AddMethod(LuaIdentifierNameSyntax.RecordMemberNames, namesFunction, false);
+      }
+
+      // The core's Deconstruct gives the first members, which are a positional record's parameters unless its base record
+      // has members of its own: record D(int A, int C) : B(A, 7) gives A and C, not B's A and B2. Such a record gets its own.
+      var deconstruct = typeSymbol.GetMembers(LuaIdentifierNameSyntax.Deconstruct.ValueText).OfType<IMethodSymbol>().FirstOrDefault(i => i.IsImplicitlyDeclared);
+      if (deconstruct != null && deconstruct.Parameters.Where((p, i) => i >= members.Count || members[i].Name != p.Name).Any()) {
+        var deconstructFunction = new LuaFunctionExpressionSyntax();
+        deconstructFunction.AddParameter(LuaIdentifierNameSyntax.This);
+        var values = deconstruct.Parameters.Select(p => (LuaExpressionSyntax)LuaIdentifierNameSyntax.This.MemberAccess(GetRecordParameterField(typeSymbol, p.Name, p.Name))).ToList();
+        deconstructFunction.AddStatement(new LuaReturnStatementSyntax(values));
+        typeDeclaration.AddMethod(LuaIdentifierNameSyntax.Deconstruct, deconstructFunction, false);
+      }
     }
 
     private INamedTypeSymbol VisitTypeDeclaration(INamedTypeSymbol typeSymbol, TypeDeclarationSyntax node, LuaTypeDeclarationSyntax typeDeclaration) {
@@ -3688,9 +3729,9 @@ namespace CSharpLua {
               && SymbolEqualityComparer.Default.Equals(parameterSymbol.ContainingSymbol?.ContainingType, CurTypeSymbol)
               && !IsInsidePrimaryConstructor(node)) {
             LuaIdentifierNameSyntax name = GetSampleName(symbol);
-            if (!CurTypeSymbol.IsRecord) {
-              name = GetPrimaryParameterField(CurTypeSymbol, parameterSymbol.Name, name);
-            }
+            name = CurTypeSymbol.IsRecord
+              ? GetRecordParameterField(CurTypeSymbol, parameterSymbol.Name, name)
+              : GetPrimaryParameterField(CurTypeSymbol, parameterSymbol.Name, name);
             identifier = LuaIdentifierNameSyntax.This.MemberAccess(name);
           } else {
             identifier = GetSampleName(symbol);

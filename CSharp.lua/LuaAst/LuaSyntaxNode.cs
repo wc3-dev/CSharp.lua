@@ -149,8 +149,9 @@ namespace CSharpLua.LuaAst {
       "__name__", "__ctor__", "__metadata__", "__clone__",
 
       // keys the core keeps in a type's table and reads for itself (Core.lua): class (a type's kind while its static
-      // constructor waits), default (default(T)), base, static, interface, __assembly__, __members__
-      "class", "default", "base", "static", "interface", "__assembly__", "__members__", "__genericT__",
+      // constructor waits), default (default(T)), base, static, interface, __assembly__, a record's __members__ and
+      // __memberNames__
+      "class", "default", "base", "static", "interface", "__assembly__", "__members__", "__memberNames__", "__genericT__",
       "__metatable", "__pairs", "__tostring", "__unm",
     };
 
