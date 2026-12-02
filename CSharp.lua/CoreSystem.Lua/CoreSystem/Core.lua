@@ -1367,7 +1367,7 @@ ValueType = defCls("System.ValueType", {
 -- StringBuilder.Append...): in Lua both are numbers, so the box keeps what ToString needs.
 local CharText = {
   ToString = function (this)
-    return string.char(this[1])
+    return System.Char.ToString(this[1])  -- a char from 256 up is its UTF-8 (String.lua)
   end
 }
 CharText.__index = CharText
@@ -1480,7 +1480,7 @@ local function tupleToString(t)
     local v = t[i]
     if v ~= nil then
       if types and types[i] == System.Char then
-        a[count] = string.char(v)
+        a[count] = System.Char.ToString(v)
       else
         a[count] = toString(v)
       end
@@ -1581,13 +1581,21 @@ local function recordMember(this, k)
   return v
 end
 
+-- A member the compiler gave another name in Lua (base1 for base) is shown by its C# name, which a record that has such a
+-- member lists in __memberNames__, in the order of __members__.
+local function recordMemberNames(this, p)
+  local names = this.__memberNames__
+  return names and pack(names()) or p
+end
+
 local function recordPrintMembers(this, builder)
   local p = pack(this.__members__())
+  local names = recordMemberNames(this, p)
   local n = p.n
   for i = 2, n do
     local k = p[i]
     local v = recordMember(this, k)
-    builder:Append(k)
+    builder:Append(names[i])
     builder:Append(" = ")
     if v ~= nil then
     builder:Append(toString(v))
@@ -1601,13 +1609,14 @@ end
 
 local function recordToString(this)
   local p = pack(this.__members__())
+  local names = recordMemberNames(this, p)
   local n = p.n
   local t = { p[1], "{" }
   local count = 3
   for i = 2, n do
     local k = p[i]
     local v = recordMember(this, k)
-    t[count] = k
+    t[count] = names[i]
     t[count + 1] = "="
     -- A null value is no text, so a last one leaves two spaces before the "}", as in .NET ("B =  }").
     t[count + 2] = (v ~= nil and toString(v) or "") .. (i ~= n and "," or "")

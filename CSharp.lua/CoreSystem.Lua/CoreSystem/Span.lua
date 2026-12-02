@@ -45,16 +45,21 @@ local Span = {
   GetEnumerator = getEnumerator,
   __ctor__ = function (this, input, ...)
     local t = type(input)
-    if t == "table" then
+    if input == nil then
+      -- default(Span<T>), Span<T>.Empty and a span of a null array: no items.
+      this._array = System.Array(this.__genericT__)(0)
+      this._min = 0
+      this._max = -1
+    elseif t == "table" then
       local argsLen = select("#", ...)
       local maxLength = input:getLength()
       local start, length
       if argsLen == 2 then
         start, length = ...
-        if start >= maxLength then
+        if start < 0 or start > maxLength then
           throw(ArgumentOutOfRangeException("start"))
         end
-        if start + length > maxLength then
+        if length < 0 or start + length > maxLength then
           throw(ArgumentOutOfRangeException("length"))
         end
       else
@@ -96,16 +101,17 @@ local Span = {
   end,
   Slice = function (this, start, ...)
     local newMin = this._min + start
-    if newMin > this._max then
+    -- A start at the end gives an empty span, as on .NET.
+    if start < 0 or newMin > this._max + 1 then
       throw(ArgumentOutOfRangeException("start"))
     end
 
     local newMax
     local argsLen = select("#", ...)
     if argsLen == 1 then
-      length = ...
+      local length = ...
       newMax = newMin + length - 1
-      if newMax > this._max then
+      if length < 0 or newMax > this._max then
         throw(ArgumentOutOfRangeException("length"))
       end
     else
@@ -145,7 +151,10 @@ local Span = {
 
 local SpanFn = System.defStc("System.Span", function (T)
   return {
-    __genericT__ = T
+    __genericT__ = T,
+    getEmpty = function ()
+      return System.Span(T)()
+    end
   }
 end, Span, 1)
 

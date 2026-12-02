@@ -49,7 +49,7 @@ local String
 
 -- A value as text, by the type of the sequence it is in: a char is its character, an enum its name.
 local function toString(t, T, format)
-  if T == Char then return char(t) end
+  if T == Char then return Char.ToString(t) end  -- charText, below: a char from 256 up is its UTF-8
   if T and T.class == "E" then return System.EnumToString(t, T, format) end
   return systemToString(t, format)
 end
@@ -103,9 +103,33 @@ local function charText(c)
 end
 Char.ToString = charText
 
--- The white space of Trim() and Split(): space, tab, line feed, vertical tab, form feed and carriage return; .NET's
--- other white space (U+0085, U+00A0 and the Unicode spaces) is not among it.
-local whiteSpace = { " ", "\t", "\n", "\v", "\f", "\r" }
+-- The white space of Trim() and Split(), as char.IsWhiteSpace has it below 256: space, tab, line feed, vertical tab,
+-- form feed, carriage return, and U+0085 and U+00A0 as a string literal writes them (UTF-8, two bytes). A lone byte 85
+-- or A0 (a char made at run time) is left out: it may be the end of another character's UTF-8 (C3 A0 is "à"). The
+-- Unicode spaces from 256 up are left out too.
+local whiteSpace = { " ", "\t", "\n", "\v", "\f", "\r", "\u{85}", "\u{A0}" }
+
+-- The same by bytes, which textAt and textBefore read for white space rather than going through its texts.
+local asciiWhiteSpace = { [9] = true, [10] = true, [11] = true, [12] = true, [13] = true, [32] = true }
+
+-- The length of the white space that starts at i of s and ends by j, or 0.
+local function whiteSpaceAt(s, i, j)
+  local b = byte(s, i)
+  if asciiWhiteSpace[b] then return 1 end
+  if b == 0xC2 and i < j then
+    b = byte(s, i + 1)
+    if b == 0x85 or b == 0xA0 then return 2 end
+  end
+  return 0
+end
+
+-- The length of the white space that ends at j of s and starts from i, or 0.
+local function whiteSpaceBefore(s, i, j)
+  local b = byte(s, j)
+  if asciiWhiteSpace[b] then return 1 end
+  if (b == 0x85 or b == 0xA0) and i < j and byte(s, j - 1) == 0xC2 then return 2 end
+  return 0
+end
 
 -- The texts of a set of chars: a char[] or a span of chars (a table), or a span over a string (a string, whose bytes
 -- are the chars).
@@ -145,12 +169,15 @@ end
 
 -- The length of the first of texts that starts at i of s and ends by j, or 0.
 local function textAt(s, i, j, texts)
+  if texts == whiteSpace then
+    return whiteSpaceAt(s, i, j)
+  end
   for k = 1, #texts do
     local t = texts[k]
     local n = #t
     if n == 1 then
       if byte(s, i) == byte(t) then return 1 end
-    elseif n - 1 <= j - i and sub(s, i, i + n - 1) == t then
+    elseif n - 1 <= j - i and byte(s, i) == byte(t) and sub(s, i, i + n - 1) == t then
       return n
     end
   end
@@ -159,12 +186,15 @@ end
 
 -- The length of the first of texts that ends at j of s and starts from i, or 0.
 local function textBefore(s, i, j, texts)
+  if texts == whiteSpace then
+    return whiteSpaceBefore(s, i, j)
+  end
   for k = 1, #texts do
     local t = texts[k]
     local n = #t
     if n == 1 then
       if byte(s, j) == byte(t) then return 1 end
-    elseif n - 1 <= j - i and sub(s, j - n + 1, j) == t then
+    elseif n - 1 <= j - i and byte(s, j) == byte(t, n) and sub(s, j - n + 1, j) == t then
       return n
     end
   end
@@ -278,8 +308,21 @@ local function compareOptions(options)
   return options == 268435456 or (not ordinal and options % 2 ~= 0), ordinal
 end
 
+-- A StringComparison other than 0 to 5, which .NET refuses after a null argument and before an index out of range.
+local function throwBadComparison()
+  throw(ArgumentException("The string comparison type passed in is currently not supported.", "comparisonType"))
+end
+
+-- A comparison that is a number (a StringComparison, not ignoreCase) must be one of the six.
+local function checkComparison(comparison)
+  if type(comparison) == "number" and (comparison < 0 or comparison > 5) then
+    throwBadComparison()
+  end
+end
+
 -- A StringComparison: CurrentCulture to InvariantCultureIgnoreCase are 0 to 3, Ordinal 4, OrdinalIgnoreCase 5.
 local function comparison(ignoreCase)
+  checkComparison(ignoreCase)
   if type(ignoreCase) == "number" then
     return ignoreCase % 2 ~= 0, ignoreCase >= 4
   end
@@ -353,6 +396,7 @@ local function equals(this, value, comparisonType)
   if not comparisonType then
     return this == value
   end
+  if comparisonType < 0 or comparisonType > 5 then throwBadComparison() end
   return compare(this, value, comparisonType % 2 ~= 0) == 0
 end
 
@@ -467,14 +511,26 @@ local function isNullOrEmpty(value)
   return value == nil or #value == 0
 end
 
+-- White space as Trim has it (whiteSpace): Lua's %s, and U+0085 and U+00A0 as a literal writes them.
 local function isNullOrWhiteSpace(value)
-  return value == nil or find(value, "^%s*$") ~= nil
+  if value == nil then
+    return true
+  end
+  -- The first byte that is no ASCII white space: most text ends the test there.
+  local i = find(value, "[^%s]")
+  if i == nil then
+    return true
+  end
+  if byte(value, i) ~= 0xC2 then
+    return false
+  end
+  return find((gsub(value, "\xC2[\x85\xA0]", "")), "^%s*$") ~= nil
 end
 
 local function joinEnumerable(separator, values)
   if values == nil then throw(ArgumentNullException("values")) end
   if type(separator) == "number" then
-    separator = char(separator)
+    separator = charText(separator)
   end
   local T = values.__genericT__
   local t = {}
@@ -489,7 +545,7 @@ end
 
 local function joinParams(separator, ...)
   if type(separator) == "number" then
-    separator = char(separator)
+    separator = charText(separator)
   end
   local t = {}
   local len = 1
@@ -515,7 +571,7 @@ end
 
 local function join(separator, value, startIndex, count)
   if type(separator) == "number" then
-    separator = char(separator)
+    separator = charText(separator)
   end
   local t = {}
   local len = 1
@@ -546,9 +602,10 @@ end
 local function contains(this, value, comparisonType)
   if value == nil then throw(ArgumentNullException("value")) end
   if type(value) == "number" then
-    value = char(value)
+    value = charText(value)
   end
   if comparisonType then
+    if comparisonType < 0 or comparisonType > 5 then throwBadComparison() end
     local ignoreCase = comparisonType % 2 ~= 0
     if ignoreCase then
       this, value = lower(this), lower(value)
@@ -581,8 +638,9 @@ end
 local function prefixArguments(this, value, comparison)
   if value == nil then throw(ArgumentNullException("value")) end
   if type(value) == "number" then
-    value = char(value)
+    value = charText(value)
   end
+  checkComparison(comparison)
   if ignoresCase(comparison) then
     return lower(this), lower(value)
   end
@@ -626,8 +684,9 @@ end
 
 local function indexOf(this, value, startIndex, count, comparisonType)
   if value == nil then throw(ArgumentNullException("value")) end
+  if comparisonType and (comparisonType < 0 or comparisonType > 5) then throwBadComparison() end
   startIndex, count = checkIndex(this, startIndex, count)
-  if type(value) == "number" then value = char(value) end
+  if type(value) == "number" then value = charText(value) end
   local ignoreCase = comparisonType and comparisonType % 2 ~= 0
   if ignoreCase then
     this, value = lower(this), lower(value)
@@ -697,6 +756,7 @@ end
 -- startIndex of the length, finds "" at the end of the range, and in "" finds "" at 0.
 local function lastIndexOf(this, value, startIndex, count, comparisonType)
   if value == nil then throw(ArgumentNullException("value")) end
+  checkComparison(comparisonType)
   local len = #this
   if type(value) == "number" then
     if len == 0 then
@@ -759,7 +819,7 @@ local function padLeft(this, totalWidth, paddingChar)
     return this
   else
     paddingChar = paddingChar or 0x20
-    return rep(char(paddingChar), totalWidth - len) .. this
+    return rep(charText(paddingChar), totalWidth - len) .. this
   end
 end
 
@@ -769,7 +829,7 @@ local function padRight(this, totalWidth, paddingChar)
     return this
   else
     paddingChar = paddingChar or 0x20
-    return this .. rep(char(paddingChar), totalWidth - len)
+    return this .. rep(charText(paddingChar), totalWidth - len)
   end
 end
 
@@ -788,6 +848,7 @@ local function replace(this, oldValue, newValue, comparison)
     if oldValue == "" then throw(ArgumentException("String cannot be of zero length.", "oldValue")) end
     if newValue == nil then newValue = "" end
   end
+  checkComparison(comparison)
   local s = this
   if ignoresCase(comparison) then
     s, oldValue = lower(this), lower(oldValue)
