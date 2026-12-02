@@ -486,8 +486,10 @@ namespace CSharpLua {
             LuaStatementSyntax keep = LuaIdentifierNameSyntax.This.MemberAccess(fieldName).Assignment(parameterName);
             function.AddStatement(keep);
             function.InitAfter = keep;
+            // A default that is no literal (default(T) of a type parameter, a struct's) would be set in the constructor
+            // after the parameter is kept, and wipe it: the field has the parameter's value from the start.
             var expression = GetFieldValueExpression(p.Type, null, out bool isLiteral, out _);
-            if (expression != null) {
+            if (expression != null && isLiteral) {
               typeDeclaration.AddField(fieldName, expression, p.Type.IsImmutable() && isLiteral, false, false, true, null, false, false);
             }
           }
