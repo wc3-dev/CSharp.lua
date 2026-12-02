@@ -278,8 +278,21 @@ local function compareOptions(options)
   return options == 268435456 or (not ordinal and options % 2 ~= 0), ordinal
 end
 
+-- A StringComparison other than 0 to 5, which .NET refuses after a null argument and before an index out of range.
+local function throwBadComparison()
+  throw(ArgumentException("The string comparison type passed in is currently not supported.", "comparisonType"))
+end
+
+-- A comparison that is a number (a StringComparison, not ignoreCase) must be one of the six.
+local function checkComparison(comparison)
+  if type(comparison) == "number" and (comparison < 0 or comparison > 5) then
+    throwBadComparison()
+  end
+end
+
 -- A StringComparison: CurrentCulture to InvariantCultureIgnoreCase are 0 to 3, Ordinal 4, OrdinalIgnoreCase 5.
 local function comparison(ignoreCase)
+  checkComparison(ignoreCase)
   if type(ignoreCase) == "number" then
     return ignoreCase % 2 ~= 0, ignoreCase >= 4
   end
@@ -353,6 +366,7 @@ local function equals(this, value, comparisonType)
   if not comparisonType then
     return this == value
   end
+  if comparisonType < 0 or comparisonType > 5 then throwBadComparison() end
   return compare(this, value, comparisonType % 2 ~= 0) == 0
 end
 
@@ -549,6 +563,7 @@ local function contains(this, value, comparisonType)
     value = charText(value)
   end
   if comparisonType then
+    if comparisonType < 0 or comparisonType > 5 then throwBadComparison() end
     local ignoreCase = comparisonType % 2 ~= 0
     if ignoreCase then
       this, value = lower(this), lower(value)
@@ -583,6 +598,7 @@ local function prefixArguments(this, value, comparison)
   if type(value) == "number" then
     value = charText(value)
   end
+  checkComparison(comparison)
   if ignoresCase(comparison) then
     return lower(this), lower(value)
   end
@@ -626,6 +642,7 @@ end
 
 local function indexOf(this, value, startIndex, count, comparisonType)
   if value == nil then throw(ArgumentNullException("value")) end
+  if comparisonType and (comparisonType < 0 or comparisonType > 5) then throwBadComparison() end
   startIndex, count = checkIndex(this, startIndex, count)
   if type(value) == "number" then value = charText(value) end
   local ignoreCase = comparisonType and comparisonType % 2 ~= 0
@@ -697,6 +714,7 @@ end
 -- startIndex of the length, finds "" at the end of the range, and in "" finds "" at 0.
 local function lastIndexOf(this, value, startIndex, count, comparisonType)
   if value == nil then throw(ArgumentNullException("value")) end
+  checkComparison(comparisonType)
   local len = #this
   if type(value) == "number" then
     if len == 0 then
@@ -788,6 +806,7 @@ local function replace(this, oldValue, newValue, comparison)
     if oldValue == "" then throw(ArgumentException("String cannot be of zero length.", "oldValue")) end
     if newValue == nil then newValue = "" end
   end
+  checkComparison(comparison)
   local s = this
   if ignoresCase(comparison) then
     s, oldValue = lower(this), lower(oldValue)
