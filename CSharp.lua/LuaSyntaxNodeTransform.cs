@@ -700,6 +700,14 @@ namespace CSharpLua {
         var statement = member.Accept<LuaKeyValueTableItemSyntax>(this);
         enumDeclaration.Add(statement);
       }
+      var renamed = node.Members.Where(i => LuaSyntaxNode.IsMethodReservedWord(i.Identifier.ValueText)).ToList();
+      if (renamed.Count > 0) {
+        var names = new LuaTableExpression();
+        foreach (var member in renamed) {
+          names.Add(GetMemberName(semanticModel_.GetDeclaredSymbol(member)), new LuaStringLiteralExpressionSyntax(member.Identifier.ValueText));
+        }
+        enumDeclaration.Add(new LuaKeyValueTableItemSyntax(LuaIdentifierNameSyntax.RecordMemberNames, names));
+      }
       // The core names a combination of a [Flags] enum's members as .NET does ("A, C").
       if (typeSymbol.GetAttributes().Any(i => i.AttributeClass is { Name: "FlagsAttribute", ContainingNamespace.Name: "System" })) {
         enumDeclaration.Add(new LuaKeyValueTableItemSyntax((LuaIdentifierNameSyntax)"__flags__", LuaIdentifierLiteralExpressionSyntax.True));
@@ -1337,6 +1345,11 @@ namespace CSharpLua {
       IFieldSymbol symbol = semanticModel_.GetDeclaredSymbol(node);
       Contract.Assert(symbol.HasConstantValue);
       LuaIdentifierNameSyntax identifier = node.Identifier.ValueText;
+      // A member named like a key the core keeps in a type's table (class, __name__, __metadata__) took the key's place: it
+      // is given another name, as a class's member is, and the enum lists its C# name in __memberNames__.
+      if (LuaSyntaxNode.IsMethodReservedWord(identifier.ValueText)) {
+        identifier = GetMemberName(symbol);
+      }
       var attributes = BuildAttributes(node.AttributeLists);
       if (IsCurTypeSerializable || attributes.Count > 0 || generator_.HasMetadataAttribute(CurTypeSymbol)) {
         AddFieldMetaData(symbol, identifier, attributes);
