@@ -627,20 +627,24 @@ namespace CSharpLua.LuaAst {
     private void CheckGenericUsingDeclares(LuaBlockSyntax body) {
       if (genericUsingDeclares_.Count > 0) {
         genericUsingDeclares_.Sort();
-        if (typeParameters_.Count > 0) {
-          // The generic types a generic class names with its type parameters are set once the class is kept (the core
-          // calls __imports__ then): set while it was made, one that names the class back (its nested type, or a type it
-          // and another name each other) made it anew without end.
-          var imports = new LuaFunctionExpressionSyntax();
-          foreach (var import in genericUsingDeclares_) {
+        // A generic class's imports that name a type of the code (or an import that does) are set once the class is kept
+        // (the core calls __imports__ then): set while it was made, one that names the class back (its nested type, or a
+        // type it and another name each other) made it anew without end. The others (System.KeyValuePair(K, V)) are set
+        // where they stand, as the class's table may read them (its __genericT__).
+        LuaFunctionExpressionSyntax imports = null;
+        var deferred = new HashSet<string>();
+        foreach (var import in genericUsingDeclares_) {
+          if (typeParameters_.Count > 0 && (import.IsNamingCodeType || import.ArgumentTypeNames.Any(deferred.Contains))) {
+            deferred.Add(import.NewName);
+            imports ??= new LuaFunctionExpressionSyntax();
             local_.Variables.Add(import.NewName);
             imports.AddStatement(((LuaExpressionSyntax)import.NewName).Assignment(import.InvocationExpression));
+          } else {
+            body.AddStatement(new LuaLocalVariableDeclaratorSyntax(import.NewName, import.InvocationExpression));
           }
-          AddResultTable(LuaIdentifierNameSyntax.GenericImports, imports);
-          return;
         }
-        foreach (var import in genericUsingDeclares_) {
-          body.AddStatement(new LuaLocalVariableDeclaratorSyntax(import.NewName, import.InvocationExpression));
+        if (imports != null) {
+          AddResultTable(LuaIdentifierNameSyntax.GenericImports, imports);
         }
       }
     }

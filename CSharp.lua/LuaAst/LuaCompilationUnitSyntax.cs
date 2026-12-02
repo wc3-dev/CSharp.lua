@@ -26,6 +26,7 @@ namespace CSharpLua.LuaAst {
     public List<string> ArgumentTypeNames;
     public bool IsFromCode;
     public bool IsFromGlobal;
+    public bool IsNamingCodeType;  // names a type of the code, which may name back the generic type that imports it
 
     public int CompareTo(GenericUsingDeclare other) {
       if (other.ArgumentTypeNames.Contains(NewName)) {

@@ -1143,6 +1143,19 @@ namespace CSharpLua {
       return true;
     }
 
+    // Whether a type names a class, struct, interface or enum of the code (Pool<T>, List<Pool<T>>, Pool<T>[]), which may name
+    // back the generic type that names it; a library type of type parameters (KeyValuePair<K, V>) names none.
+    private bool IsNamingCodeType(ITypeSymbol symbol) {
+      switch (symbol) {
+        case IArrayTypeSymbol array:
+          return IsNamingCodeType(array.ElementType);
+        case INamedTypeSymbol named:
+          return generator_.IsFromCode(named.OriginalDefinition) || named.TypeArguments.Any(IsNamingCodeType);
+        default:
+          return false;
+      }
+    }
+
     internal void ImportGenericTypeName(ref LuaExpressionSyntax luaExpression, ITypeSymbol symbol) {
       if (!IsNoImportTypeName && !CurTypeSymbol.EQ(symbol) && !IsCurMethodTypeArgument(symbol)) {
         var invocationExpression = (LuaInvocationExpressionSyntax)luaExpression;
@@ -1155,6 +1168,7 @@ namespace CSharpLua {
         } else {
           success = CurTypeDeclaration.TypeDeclaration.AddGenericImport(invocationExpression, newName, argumentTypeNames, generator_.IsAbsoluteFromCode(symbol), out var declare);
           if (declare != null) {
+            declare.IsNamingCodeType = IsNamingCodeType(symbol);
             CheckGenericDeclareTypeArgument(declare, invocationExpression, symbol);
             var definition = symbol.OriginalDefinition as INamedTypeSymbol;
             bool hasAdd = generator_.AddGenericImportDepend(CurTypeDeclaration.TypeSymbol, definition);
