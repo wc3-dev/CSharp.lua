@@ -51,6 +51,7 @@ namespace CSharpLua.LuaAst {
     public static readonly LuaIdentifierNameSyntax TypeOf = "System.typeof";
     public static readonly LuaIdentifierNameSyntax Continue = "continue";
     public static readonly LuaIdentifierNameSyntax StringChar = "string.char";
+    public static readonly LuaIdentifierNameSyntax CharToString = "System.Char.ToString";
     public static readonly LuaIdentifierNameSyntax ToStr = "ToString";
     public static readonly LuaIdentifierNameSyntax SystemToString = "System.toString";
     public static readonly LuaIdentifierNameSyntax EnumToString = "EnumToString";

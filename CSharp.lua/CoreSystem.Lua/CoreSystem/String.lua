@@ -49,7 +49,7 @@ local String
 
 -- A value as text, by the type of the sequence it is in: a char is its character, an enum its name.
 local function toString(t, T, format)
-  if T == Char then return char(t) end
+  if T == Char then return Char.ToString(t) end  -- charText, below: a char from 256 up is its UTF-8
   if T and T.class == "E" then return System.EnumToString(t, T, format) end
   return systemToString(t, format)
 end
@@ -474,7 +474,7 @@ end
 local function joinEnumerable(separator, values)
   if values == nil then throw(ArgumentNullException("values")) end
   if type(separator) == "number" then
-    separator = char(separator)
+    separator = charText(separator)
   end
   local T = values.__genericT__
   local t = {}
@@ -489,7 +489,7 @@ end
 
 local function joinParams(separator, ...)
   if type(separator) == "number" then
-    separator = char(separator)
+    separator = charText(separator)
   end
   local t = {}
   local len = 1
@@ -515,7 +515,7 @@ end
 
 local function join(separator, value, startIndex, count)
   if type(separator) == "number" then
-    separator = char(separator)
+    separator = charText(separator)
   end
   local t = {}
   local len = 1
@@ -546,7 +546,7 @@ end
 local function contains(this, value, comparisonType)
   if value == nil then throw(ArgumentNullException("value")) end
   if type(value) == "number" then
-    value = char(value)
+    value = charText(value)
   end
   if comparisonType then
     local ignoreCase = comparisonType % 2 ~= 0
@@ -581,7 +581,7 @@ end
 local function prefixArguments(this, value, comparison)
   if value == nil then throw(ArgumentNullException("value")) end
   if type(value) == "number" then
-    value = char(value)
+    value = charText(value)
   end
   if ignoresCase(comparison) then
     return lower(this), lower(value)
@@ -627,7 +627,7 @@ end
 local function indexOf(this, value, startIndex, count, comparisonType)
   if value == nil then throw(ArgumentNullException("value")) end
   startIndex, count = checkIndex(this, startIndex, count)
-  if type(value) == "number" then value = char(value) end
+  if type(value) == "number" then value = charText(value) end
   local ignoreCase = comparisonType and comparisonType % 2 ~= 0
   if ignoreCase then
     this, value = lower(this), lower(value)
@@ -759,7 +759,7 @@ local function padLeft(this, totalWidth, paddingChar)
     return this
   else
     paddingChar = paddingChar or 0x20
-    return rep(char(paddingChar), totalWidth - len) .. this
+    return rep(charText(paddingChar), totalWidth - len) .. this
   end
 end
 
@@ -769,7 +769,7 @@ local function padRight(this, totalWidth, paddingChar)
     return this
   else
     paddingChar = paddingChar or 0x20
-    return this .. rep(char(paddingChar), totalWidth - len)
+    return this .. rep(charText(paddingChar), totalWidth - len)
   end
 end
 

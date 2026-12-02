@@ -5078,9 +5078,21 @@ namespace CSharpLua {
           var constValue = semanticModel_.GetConstantValue(expression);
           if (constValue.HasValue) {
             string text = SyntaxFactory.Literal((char)constValue.Value).Text;
+            // C# writes a control char as '\u0085', which Lua cannot read: such a char is written as a string is.
+            if (text.Contains("\\u") || text.Contains("\\U")) {
+              return BuildQuotedStringExpression(((char)constValue.Value).ToString());
+            }
             return new LuaIdentifierLiteralExpressionSyntax(text);
           }
-          return new LuaInvocationExpressionSyntax(LuaIdentifierNameSyntax.StringChar, original);
+          // A char from 256 up is no byte: the core's Char.ToString writes it as its UTF-8, where string.char stopped. A
+          // plain name is tested where it stands, so a char below 256 (most) still costs only string.char:
+          // (c < 256 and string.char(c) or System.Char.ToString(c)).
+          var wide = new LuaInvocationExpressionSyntax(LuaIdentifierNameSyntax.CharToString, original);
+          if (original is LuaIdentifierNameSyntax { ValueText: var name } && SyntaxFacts.IsValidIdentifier(name)) {
+            var isByte = original.Binary("<", (LuaIdentifierNameSyntax)"256");
+            return isByte.And(new LuaInvocationExpressionSyntax(LuaIdentifierNameSyntax.StringChar, original)).Or(wide).Parenthesized();
+          }
+          return wide;
         }
         case SpecialType.System_Boolean: {
           if (IsPreventDebug || alignment != null) {
@@ -5144,7 +5156,7 @@ namespace CSharpLua {
       if (elementType.SpecialType == SpecialType.System_Char) {
         // System.toString gives the code of a char; a char? gives the character, as a char does (a format is left out for it).
         var character = BuildCodeTemplateExpression(
-          "(function(c) if c == nil then return \"\" end return string.char(c) end)({0})", new[] { original }, null);
+          "(function(c) if c == nil then return \"\" end return System.Char.ToString(c) end)({0})", new[] { original }, null);
         return alignment == null ? character : FormatAlignment(character, null, alignment);
       }
 

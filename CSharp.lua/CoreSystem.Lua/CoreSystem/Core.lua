@@ -1367,7 +1367,7 @@ ValueType = defCls("System.ValueType", {
 -- StringBuilder.Append...): in Lua both are numbers, so the box keeps what ToString needs.
 local CharText = {
   ToString = function (this)
-    return string.char(this[1])
+    return System.Char.ToString(this[1])  -- a char from 256 up is its UTF-8 (String.lua)
   end
 }
 CharText.__index = CharText
@@ -1480,7 +1480,7 @@ local function tupleToString(t)
     local v = t[i]
     if v ~= nil then
       if types and types[i] == System.Char then
-        a[count] = string.char(v)
+        a[count] = System.Char.ToString(v)
       else
         a[count] = toString(v)
       end

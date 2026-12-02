@@ -35,7 +35,8 @@ namespace CSharpLua.Tests {
     [TestMethod]
     public void TestNullableCharIsACharacter() {
       var lua = GameLuaOutput.Compile("NullableText");
-      StringAssert.Contains(lua, "(function(c) if c == nil then return \"\" end return string.char(c) end)(c)");
+      // System.Char.ToString writes a char from 256 up as its UTF-8, where string.char stopped.
+      StringAssert.Contains(lua, "(function(c) if c == nil then return \"\" end return System.Char.ToString(c) end)(c)");
     }
 
     [TestMethod]
