@@ -103,9 +103,33 @@ local function charText(c)
 end
 Char.ToString = charText
 
--- The white space of Trim() and Split(): space, tab, line feed, vertical tab, form feed and carriage return; .NET's
--- other white space (U+0085, U+00A0 and the Unicode spaces) is not among it.
-local whiteSpace = { " ", "\t", "\n", "\v", "\f", "\r" }
+-- The white space of Trim() and Split(), as char.IsWhiteSpace has it below 256: space, tab, line feed, vertical tab,
+-- form feed, carriage return, and U+0085 and U+00A0 as a string literal writes them (UTF-8, two bytes). A lone byte 85
+-- or A0 (a char made at run time) is left out: it may be the end of another character's UTF-8 (C3 A0 is "à"). The
+-- Unicode spaces from 256 up are left out too.
+local whiteSpace = { " ", "\t", "\n", "\v", "\f", "\r", "\u{85}", "\u{A0}" }
+
+-- The same by bytes, which textAt and textBefore read for white space rather than going through its texts.
+local asciiWhiteSpace = { [9] = true, [10] = true, [11] = true, [12] = true, [13] = true, [32] = true }
+
+-- The length of the white space that starts at i of s and ends by j, or 0.
+local function whiteSpaceAt(s, i, j)
+  local b = byte(s, i)
+  if asciiWhiteSpace[b] then return 1 end
+  if b == 0xC2 and i < j then
+    b = byte(s, i + 1)
+    if b == 0x85 or b == 0xA0 then return 2 end
+  end
+  return 0
+end
+
+-- The length of the white space that ends at j of s and starts from i, or 0.
+local function whiteSpaceBefore(s, i, j)
+  local b = byte(s, j)
+  if asciiWhiteSpace[b] then return 1 end
+  if (b == 0x85 or b == 0xA0) and i < j and byte(s, j - 1) == 0xC2 then return 2 end
+  return 0
+end
 
 -- The texts of a set of chars: a char[] or a span of chars (a table), or a span over a string (a string, whose bytes
 -- are the chars).
@@ -145,12 +169,15 @@ end
 
 -- The length of the first of texts that starts at i of s and ends by j, or 0.
 local function textAt(s, i, j, texts)
+  if texts == whiteSpace then
+    return whiteSpaceAt(s, i, j)
+  end
   for k = 1, #texts do
     local t = texts[k]
     local n = #t
     if n == 1 then
       if byte(s, i) == byte(t) then return 1 end
-    elseif n - 1 <= j - i and sub(s, i, i + n - 1) == t then
+    elseif n - 1 <= j - i and byte(s, i) == byte(t) and sub(s, i, i + n - 1) == t then
       return n
     end
   end
@@ -159,12 +186,15 @@ end
 
 -- The length of the first of texts that ends at j of s and starts from i, or 0.
 local function textBefore(s, i, j, texts)
+  if texts == whiteSpace then
+    return whiteSpaceBefore(s, i, j)
+  end
   for k = 1, #texts do
     local t = texts[k]
     local n = #t
     if n == 1 then
       if byte(s, j) == byte(t) then return 1 end
-    elseif n - 1 <= j - i and sub(s, j - n + 1, j) == t then
+    elseif n - 1 <= j - i and byte(s, j) == byte(t, n) and sub(s, j - n + 1, j) == t then
       return n
     end
   end
@@ -481,8 +511,20 @@ local function isNullOrEmpty(value)
   return value == nil or #value == 0
 end
 
+-- White space as Trim has it (whiteSpace): Lua's %s, and U+0085 and U+00A0 as a literal writes them.
 local function isNullOrWhiteSpace(value)
-  return value == nil or find(value, "^%s*$") ~= nil
+  if value == nil then
+    return true
+  end
+  -- The first byte that is no ASCII white space: most text ends the test there.
+  local i = find(value, "[^%s]")
+  if i == nil then
+    return true
+  end
+  if byte(value, i) ~= 0xC2 then
+    return false
+  end
+  return find((gsub(value, "\xC2[\x85\xA0]", "")), "^%s*$") ~= nil
 end
 
 local function joinEnumerable(separator, values)
