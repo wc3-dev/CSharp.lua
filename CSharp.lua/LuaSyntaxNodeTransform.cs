@@ -322,7 +322,10 @@ namespace CSharpLua {
         bool isBaseImplementation = typeSymbol.BaseType != null && typeSymbol.BaseType.AllInterfaces.Any(i => i.IsGenericIEnumerableType());
         if (!isBaseImplementation) {
           var argumentType = interfaceType.TypeArguments.First();
-          bool isLazy = argumentType.Kind != SymbolKind.TypeParameter && generator_.IsFromCode(argumentType);
+          // In a generic type, an item type that names a type of the code inside a library one (List<Pool<T>>) is an import
+          // set only once the type is kept (IsNamingCodeType), so it is read then too, as a type of the code is.
+          bool isLazy = argumentType.Kind != SymbolKind.TypeParameter
+            && (generator_.IsFromCode(argumentType) || (typeSymbol.IsGenericType && IsNamingCodeType(argumentType)));
           var typeName = isLazy ? GetTypeNameWithoutImport(argumentType) : GetTypeName(argumentType);
           return new LuaSpecialGenericType {
             Name = LuaIdentifierNameSyntax.GenericT,
