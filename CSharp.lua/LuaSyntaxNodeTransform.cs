@@ -5057,6 +5057,13 @@ namespace CSharpLua {
     }
 
     private LuaExpressionSyntax WrapStringConcatExpression(ExpressionSyntax expression, LuaExpressionSyntax format = null, LuaExpressionSyntax alignment = null) {
+      // "x" + (object)c: the box of a char or an enum names it, as the char or enum does; in Lua the box is the number, so
+      // the text is made as the char's or the enum's.
+      while ((expression is ParenthesizedExpressionSyntax parenthesized ? parenthesized.Expression : expression) is CastExpressionSyntax cast
+        && semanticModel_.GetTypeInfo(cast).Type?.SpecialType == SpecialType.System_Object
+        && semanticModel_.GetTypeInfo(cast.Expression).Type is { } inner && (inner.SpecialType == SpecialType.System_Char || inner.TypeKind == TypeKind.Enum)) {
+        expression = cast.Expression;
+      }
       ITypeSymbol typeInfo = semanticModel_.GetTypeInfo(expression).Type;
       var original = expression.AcceptExpression(this);
       // Lua's .. binds tighter than its comparisons, logic and bitwise operators, so a hole such as {a & b} used bare, or with
