@@ -657,45 +657,16 @@ namespace CSharpLua {
     }
 
     private List<INamedTypeSymbol> GetExportTypes() {
-      const int kMaxLoopCount = 10000;
-
       List<INamedTypeSymbol> allTypes = new List<INamedTypeSymbol>();
       if (types_.Count > 0) {
         types_.Sort((x, y) => string.Compare(x.ToString(), y.ToString(), StringComparison.Ordinal));
-
-        List<List<INamedTypeSymbol>> typesList = new List<List<INamedTypeSymbol>> { types_ };
-        int count = 0;
-        while (true) {
-          HashSet<INamedTypeSymbol> parentTypes = new HashSet<INamedTypeSymbol>(SymbolEqualityComparer.Default);
-          var lastTypes = typesList.Last();
-          foreach (var type in lastTypes) {
-            if (type.ContainingType != null) {
-              AddSuperTypeTo(parentTypes, type, type.ContainingType);
-            }
-
-            if (type.BaseType != null) {
-              AddSuperTypeTo(parentTypes, type, type.BaseType);
-            }
-
-            foreach (var interfaceType in type.Interfaces) {
-              AddSuperTypeTo(parentTypes, type, interfaceType);
-            }
-
-            AddGenericImportDependTo(parentTypes, type);
-          }
-
-          if (parentTypes.Count == 0) {
-            break;
-          }
-
-          if (count >= kMaxLoopCount) {
-            throw new BugErrorException($"check depend failed, {string.Join(',', lastTypes)}");
-          }
-
-          typesList.Add(parentTypes.ToList());
-          ++count;
+        // Two generic types that name each other with their type parameters (Ping<T> calls Pong<T>, which calls Ping<T>)
+        // depend on each other by their imports, which then have no order: they are ordered by the rest alone. A generic
+        // type sets its imports only once it is kept (__imports__, Core.lua), after the types are defined.
+        var typesList = GetDependOrder(true) ?? GetDependOrder(false);
+        if (typesList == null) {
+          throw new BugErrorException($"check depend failed, {string.Join(',', types_)}");
         }
-
         typesList.Reverse();
         var types = typesList.SelectMany(i => i)
           .Distinct(SymbolEqualityComparer.Default)
@@ -704,6 +675,45 @@ namespace CSharpLua {
         allTypes.AddRange(types);
       }
       return allTypes;
+    }
+
+    // The types, then the types they depend on, then theirs, and so on; null when the depends go round without end.
+    private List<List<INamedTypeSymbol>> GetDependOrder(bool isImportDepend) {
+      const int kMaxLoopCount = 10000;
+      List<List<INamedTypeSymbol>> typesList = new List<List<INamedTypeSymbol>> { types_ };
+      int count = 0;
+      while (true) {
+        HashSet<INamedTypeSymbol> parentTypes = new HashSet<INamedTypeSymbol>(SymbolEqualityComparer.Default);
+        var lastTypes = typesList.Last();
+        foreach (var type in lastTypes) {
+          if (type.ContainingType != null) {
+            AddSuperTypeTo(parentTypes, type, type.ContainingType);
+          }
+
+          if (type.BaseType != null) {
+            AddSuperTypeTo(parentTypes, type, type.BaseType);
+          }
+
+          foreach (var interfaceType in type.Interfaces) {
+            AddSuperTypeTo(parentTypes, type, interfaceType);
+          }
+
+          if (isImportDepend) {
+            AddGenericImportDependTo(parentTypes, type);
+          }
+        }
+
+        if (parentTypes.Count == 0) {
+          return typesList;
+        }
+
+        if (count >= kMaxLoopCount) {
+          return null;
+        }
+
+        typesList.Add(parentTypes.ToList());
+        ++count;
+      }
     }
 
     public void SetMainEntryPoint(IMethodSymbol symbol, SyntaxNode node) {
