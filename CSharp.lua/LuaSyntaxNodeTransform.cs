@@ -602,7 +602,31 @@ namespace CSharpLua {
       }
     }
 
+    // A private static of a generic type named through other type arguments than its own (Pair<B, A>.count in Pair<A, B>,
+    // Pool<List<T>>.count in Pool<T>) is a member of another constructed type, which a local of this type's chunk cannot
+    // reach: it is made public, before the type is written (its declaration may stand before the use).
+    private void ForcePublicStaticsNamedThroughOtherTypeArguments(INamedTypeSymbol typeSymbol, TypeDeclarationSyntax node) {
+      bool isGeneric = false;
+      for (var type = typeSymbol; type != null && !isGeneric; type = type.ContainingType) {
+        isGeneric = type.IsGenericType;
+      }
+      if (!isGeneric) {
+        return;
+      }
+      foreach (var access in node.DescendantNodes().OfType<MemberAccessExpressionSyntax>()) {
+        if (access.Expression is not (GenericNameSyntax or MemberAccessExpressionSyntax { Name: GenericNameSyntax } or QualifiedNameSyntax { Right: GenericNameSyntax })) {
+          continue;
+        }
+        var symbol = semanticModel_.GetSymbolInfo(access).Symbol;
+        if (symbol != null && symbol.IsStatic && symbol.IsPrivate() && symbol.Kind is SymbolKind.Field or SymbolKind.Property or SymbolKind.Event or SymbolKind.Method
+          && symbol.ContainingType is { IsGenericType: true } containingType && !containingType.EQ(containingType.OriginalDefinition)) {
+          generator_.AddForcePublicSymbol(symbol);
+        }
+      }
+    }
+
     private INamedTypeSymbol VisitTypeDeclaration(INamedTypeSymbol typeSymbol, TypeDeclarationSyntax node, LuaTypeDeclarationSyntax typeDeclaration) {
+      ForcePublicStaticsNamedThroughOtherTypeArguments(typeSymbol, node);
       if (node.Modifiers.IsPartial()) {
         if (typeSymbol.DeclaringSyntaxReferences.Length > 1) {
           generator_.AddPartialTypeDeclaration(typeSymbol, node, typeDeclaration, CurCompilationUnit);
