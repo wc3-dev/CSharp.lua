@@ -18,6 +18,8 @@ namespace CSharpLua.LuaAst {
   public class LuaIdentifierNameSyntax : LuaExpressionSyntax {
     public string ValueText { get; }
 
+    internal string TextOfName() => this is LuaSymbolNameSyntax symbol ? symbol.Text : ValueText;
+
     public static readonly LuaIdentifierNameSyntax Empty = "";
     public static readonly LuaIdentifierNameSyntax Placeholder = "_";
     public static readonly LuaIdentifierNameSyntax One = 1.ToString();
@@ -185,6 +187,9 @@ namespace CSharpLua.LuaAst {
 
   public sealed class LuaSymbolNameSyntax : LuaIdentifierNameSyntax {
     public LuaExpressionSyntax NameExpression { get; private set; }
+
+    /// <summary>The name the symbol is written with now (its own ValueText is empty).</summary>
+    public string Text => NameExpression is LuaIdentifierNameSyntax inner ? inner.TextOfName() : NameExpression.ToString();
 
     public LuaSymbolNameSyntax(LuaExpressionSyntax identifierName) : base("") {
       NameExpression = identifierName;

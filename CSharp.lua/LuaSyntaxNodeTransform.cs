@@ -3668,6 +3668,26 @@ namespace CSharpLua {
       return BuildDelegateNameExpression(symbol, LuaIdentifierNameSyntax.This, name, node);
     }
 
+    // The methods of a type are locals of the chunk it is written in, which the types nested in it see. A method of a nested
+    // type, or of a type between, that has the name of the outer type's hides that local there, and a call of the outer one
+    // (owner.Accepts(unit) in the nested type) ran the nested type's: it is read through a local of another name.
+    private LuaIdentifierNameSyntax GetInternalMethodName(IMethodSymbol symbol, LuaIdentifierNameSyntax methodName) {
+      if (symbol.ContainingType.EQ(CurTypeSymbol)) {
+        return methodName;
+      }
+      bool isHidden = false;
+      for (var type = CurTypeSymbol; type != null && !type.EQ(symbol.ContainingType); type = type.ContainingType) {
+        if (type.GetMembers().Any(i => i is IMethodSymbol && GetMemberName(i).TextOfName() == methodName.TextOfName())) {
+          isHidden = true;
+        }
+      }
+      if (!isHidden) {
+        return methodName;
+      }
+      var outer = typeDeclarations_.FirstOrDefault(i => i.TypeSymbol.EQ(symbol.ContainingType));
+      return outer == null ? methodName : outer.TypeDeclaration.GetOuterAlias(methodName);
+    }
+
     private LuaExpressionSyntax GetMethodNameExpression(IMethodSymbol symbol, NameSyntax node, bool isFromIdentifier) {
       LuaIdentifierNameSyntax methodName = GetMemberName(symbol);
       if (symbol.IsStatic) {
@@ -3681,6 +3701,7 @@ namespace CSharpLua {
           return outExpression;
         }
         if (IsInternalMember(symbol)) {
+          methodName = GetInternalMethodName(symbol, methodName);
           if (IsParentDelegateName(node)) {
             return BuildDelegateNameExpression(symbol, methodName, node);
           }
@@ -3702,6 +3723,7 @@ namespace CSharpLua {
       }
 
       if (IsInternalMember(symbol)) {
+        methodName = GetInternalMethodName(symbol, methodName);
         if (IsParentDelegateName(node)) {
           return BuildDelegateNameExpression(symbol, methodName, node);
         }

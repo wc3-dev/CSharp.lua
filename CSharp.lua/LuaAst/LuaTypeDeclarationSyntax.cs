@@ -39,6 +39,7 @@ namespace CSharpLua.LuaAst {
 
     private readonly LuaLocalAreaSyntax local_ = new();
     private readonly List<LuaTypeDeclarationSyntax> nestedTypeDeclarations_ = new();
+    private readonly Dictionary<string, (LuaIdentifierNameSyntax Name, LuaIdentifierNameSyntax Alias)> outerAliases_ = new();
     private readonly LuaStatementListSyntax methodList_ = new();
     private readonly LuaTableExpression resultTable_ = new();
 
@@ -76,6 +77,20 @@ namespace CSharpLua.LuaAst {
       if (document != null) {
         document_.Add(document);
       }
+    }
+
+    /// <summary>
+    /// A type nested in this one, whose own method has the name of one of this type's, hides this type's local of that name
+    /// inside it. The nested type reads the method through another local, set once the methods are.
+    /// </summary>
+    internal LuaIdentifierNameSyntax GetOuterAlias(LuaIdentifierNameSyntax name) {
+      var text = name.TextOfName();
+      if (!outerAliases_.TryGetValue(text, out var entry)) {
+        entry = (name, text + "__outer");
+        outerAliases_.Add(text, entry);
+        local_.Variables.Add(entry.Alias);
+      }
+      return entry.Alias;
     }
 
     internal void AddNestedTypeDeclaration(LuaTypeDeclarationSyntax typeDeclaration) {
@@ -656,6 +671,9 @@ namespace CSharpLua.LuaAst {
       CheckStaticCtorFunction(body);
       CheckCtorsFunction(body);
       CheckMaxUpvalues();
+      foreach (var (name, alias) in outerAliases_.Values) {
+        methodList_.Statements.Add(alias.Assignment(name));
+      }
       body.Statements.Add(methodList_);
       CheckMetadata(renderer);
       if (IsClassUsed) {
