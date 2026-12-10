@@ -15,6 +15,7 @@ limitations under the License.
 */
 
 using System;
+using System.Runtime.CompilerServices;
 using System.Collections.Generic;
 using System.Diagnostics.Contracts;
 using System.Globalization;
@@ -105,29 +106,38 @@ namespace CSharpLua {
       }
     }
 
-    private sealed class LocalVarSearcher : LuaSyntaxSearcher {
-      private readonly string name_;
-
-      public LocalVarSearcher(string name) {
-        name_ = name;
-      }
+    // The names a parameter or variable declarator under a node declares, read once for the node: the name scans below ask the
+    // same method for one name after another, which walked the whole method each time.
+    private sealed class LocalVarCollector : CSharpSyntaxWalker {
+      public readonly HashSet<string> Names = new();
 
       public override void VisitParameter(ParameterSyntax node) {
-        if (node.Identifier.ValueText == name_) {
-          Found();
-        }
+        Names.Add(node.Identifier.ValueText);
+        base.VisitParameter(node);
       }
 
       public override void VisitVariableDeclarator(VariableDeclaratorSyntax node) {
-        if (node.Identifier.ValueText == name_) {
-          Found();
-        }
+        Names.Add(node.Identifier.ValueText);
+        base.VisitVariableDeclarator(node);
       }
     }
 
+    private static readonly ConditionalWeakTable<SyntaxNode, HashSet<string>> localVarNames_ = new();
+    private static readonly ConditionalWeakTable<SyntaxNode, HashSet<string>> identifierNames_ = new();
+
     private static bool IsLocalVarExists(string name, SyntaxNode root) {
-      var searcher = new LocalVarSearcher(name);
-      return searcher.Find(root);
+      var names = localVarNames_.GetValue(root, node => {
+        var collector = new LocalVarCollector();
+        collector.Visit(node);
+        return collector.Names;
+      });
+      return names.Contains(name);
+    }
+
+    // Every identifier token under a node.
+    private static HashSet<string> GetIdentifierNames(SyntaxNode root) {
+      return identifierNames_.GetValue(root, node =>
+        node.DescendantTokens().Where(token => token.IsKind(SyntaxKind.IdentifierToken)).Select(token => token.ValueText).ToHashSet());
     }
 
     private static SyntaxNode FindParent(SyntaxNode node, Func<SyntaxNode, bool> match) {
@@ -272,7 +282,7 @@ namespace CSharpLua {
     // name_, _name, name1, ...: the first that is neither a name of the member's code nor one of the chunk's locals.
     private string GetUniqueLocalName(string name, SyntaxNode node) {
       var root = (SyntaxNode)node.FirstAncestorOrSelf<MemberDeclarationSyntax>() ?? node.SyntaxTree.GetRoot();
-      var used = root.DescendantTokens().Where(token => token.IsKind(SyntaxKind.IdentifierToken)).Select(token => token.ValueText).ToHashSet();
+      var used = GetIdentifierNames(root);
       for (int index = 1; ; ++index) {
         string newName = Utility.GetNewIdentifierName(name, index);
         if (!used.Contains(newName) && !IsTypeChunkLocalName(newName)) {
@@ -1651,7 +1661,7 @@ namespace CSharpLua {
         return false;
       }
       var root = (SyntaxNode)node.FirstAncestorOrSelf<MemberDeclarationSyntax>() ?? node.SyntaxTree.GetRoot();
-      return !root.DescendantTokens().Any(token => token.IsKind(SyntaxKind.IdentifierToken) && token.ValueText == kType);
+      return !GetIdentifierNames(root).Contains(kType);
     }
 
     // A type parameter held to struct may be a number, which has no copy to make; the core's clone gives it back.
