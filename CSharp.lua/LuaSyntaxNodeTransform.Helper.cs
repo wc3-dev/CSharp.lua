@@ -1166,8 +1166,25 @@ namespace CSharpLua {
       }
     }
 
+    // Whether a type names a generic type of the code with an argument built from type parameters (Pool<List<T>>,
+    // Node<T[]>), anywhere in it: made with its type, that one names another such type, and so on without end (Pool<int>
+    // names Pool<List<int>>, which names Pool<List<List<int>>>), so it is read where it is used, not set in __imports__.
+    private bool IsNamingGrowingType(ITypeSymbol symbol) {
+      switch (symbol) {
+        case IArrayTypeSymbol array:
+          return IsNamingGrowingType(array.ElementType);
+        case INamedTypeSymbol named:
+          if (generator_.IsFromCode(named.OriginalDefinition) && named.TypeArguments.Any(i => !(i is ITypeParameterSymbol) && i.IsTypeParameterExists())) {
+            return true;
+          }
+          return named.TypeArguments.Any(IsNamingGrowingType) || (named.ContainingType != null && IsNamingGrowingType(named.ContainingType));
+        default:
+          return false;
+      }
+    }
+
     internal void ImportGenericTypeName(ref LuaExpressionSyntax luaExpression, ITypeSymbol symbol) {
-      if (!IsNoImportTypeName && !CurTypeSymbol.EQ(symbol) && !IsCurMethodTypeArgument(symbol)) {
+      if (!IsNoImportTypeName && !CurTypeSymbol.EQ(symbol) && !IsCurMethodTypeArgument(symbol) && !IsNamingGrowingType(symbol)) {
         var invocationExpression = (LuaInvocationExpressionSyntax)luaExpression;
         string newName = GetGenericTypeImportName(invocationExpression, out var argumentTypeNames);
         bool success = false;
