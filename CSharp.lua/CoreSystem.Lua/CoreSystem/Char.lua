@@ -29,7 +29,6 @@ local isSeparatorTable = {
   [0x0020] = true,
   [0x00A0] = true,
   [0x1680] = true,
-  [0x180E] = true,
   [0x202F] = true,
   [0x205F] = true,
   [0x3000] = true,
@@ -45,12 +44,6 @@ local isSymbolTable = {
   [96] = true,
   [124] = true,
   [126] = true,
-  [172] = true,
-  [180] = true,
-  [182] = true,
-  [184] = true,
-  [215] = true,
-  [247] = true,
 }
 
 --https://msdn.microsoft.com/zh-cn/library/t809ektx(v=vs.110).aspx
@@ -66,10 +59,12 @@ local isWhiteSpace = {
   [0x0085] = true,
 }
 
--- Letters and case of the chars from 128 up, as .NET (the Unicode data of its char.IsLetter, IsUpper, IsLower and
--- ToUpperInvariant, ToLowerInvariant), kept as text and made into arrays when one is first asked. Each item is a char
--- ("e9"), a run of chars ("c0-d6") or a run of every other char ("100~12f": 100, 102, ...), in hex; a case map item ends in
--- "=" and the distance to the char it maps to. A char of 128 to 255 is one byte in a string, read as the char of that number.
+-- Classes of the chars from 128 up, as .NET (the Unicode data of its char.IsLetter, IsUpper, IsLower, IsDigit, IsNumber,
+-- IsPunctuation, IsSymbol, GetNumericValue and ToUpperInvariant, ToLowerInvariant), kept as text and made into arrays when
+-- one is first asked. Each item is a char ("e9"), a run of chars ("c0-d6") or a run of every other char ("100~12f": 100,
+-- 102, ...), in hex; a case map item ends in "=" and the distance to the char it maps to; a numeric item ends in "=" and the
+-- number of its first char (the next chars count up from it) or a fraction ("bd=1/2"). A char of 128 to 255 is one byte in
+-- a string, read as the char of that number. IsSeparator and IsWhiteSpace are short enough as lists.
 local letterRanges = {
   "aa,b5,ba,c0-d6,d8-f6,f8-2c1,2c6-2d1,2e0-2e4,2ec~2ee,370-374,376-377,37a-37d,37f,386~388,389-38a,38c~38e,," ..
   "38f-3a1,3a3-3f5,3f7-481,48a-52f,531-556,559,560-588,5d0-5ea,5ef-5f2,620-64a,66e-66f,671-6d3,6d5,6e5-6e6,," ..
@@ -168,17 +163,79 @@ local toLowerMap = {
   "ff21-ff3a=32"
 }
 
+local digitRanges = {
+  "660-669,6f0-6f9,7c0-7c9,966-96f,9e6-9ef,a66-a6f,ae6-aef,b66-b6f,be6-bef,c66-c6f,ce6-cef,d66-d6f,de6-def,e50-e59," ..
+  "ed0-ed9,f20-f29,1040-1049,1090-1099,17e0-17e9,1810-1819,1946-194f,19d0-19d9,1a80-1a89,1a90-1a99,1b50-1b59," ..
+  "1bb0-1bb9,1c40-1c49,1c50-1c59,a620-a629,a8d0-a8d9,a900-a909,a9d0-a9d9,a9f0-a9f9,aa50-aa59,abf0-abf9,ff10-ff19"
+}
+local numberRanges = {
+  "b2-b3,b9,bc-be,660-669,6f0-6f9,7c0-7c9,966-96f,9e6-9ef,9f4-9f9,a66-a6f,ae6-aef,b66-b6f,b72-b77,be6-bf2,c66-c6f," ..
+  "c78-c7e,ce6-cef,d58-d5e,d66-d78,de6-def,e50-e59,ed0-ed9,f20-f33,1040-1049,1090-1099,1369-137c,16ee-16f0," ..
+  "17e0-17e9,17f0-17f9,1810-1819,1946-194f,19d0-19da,1a80-1a89,1a90-1a99,1b50-1b59,1bb0-1bb9,1c40-1c49,1c50-1c59," ..
+  "2070,2074-2079,2080-2089,2150-2182,2185-2189,2460-249b,24ea-24ff,2776-2793,2cfd,3007,3021-3029,3038-303a," ..
+  "3192-3195,3220-3229,3248-324f,3251-325f,3280-3289,32b1-32bf,a620-a629,a6e6-a6ef,a830-a835,a8d0-a8d9,a900-a909," ..
+  "a9d0-a9d9,a9f0-a9f9,aa50-aa59,abf0-abf9,ff10-ff19"
+}
+local punctuationRanges = {
+  "a1,a7,ab,b6-b7,bb,bf,37e,387,55a-55f,589-58a,5be,5c0,5c3,5c6,5f3-5f4,609-60a,60c-60d,61b,61d-61f,66a-66d,6d4," ..
+  "700-70d,7f7-7f9,830-83e,85e,964-965,970,9fd,a76,af0,c77,c84,df4,e4f,e5a-e5b,f04-f12,f14,f3a-f3d,f85,fd0-fd4," ..
+  "fd9-fda,104a-104f,10fb,1360-1368,1400,166e,169b-169c,16eb-16ed,1735-1736,17d4-17d6,17d8-17da,1800-180a," ..
+  "1944-1945,1a1e-1a1f,1aa0-1aa6,1aa8-1aad,1b4e-1b4f,1b5a-1b60,1b7d-1b7f,1bfc-1bff,1c3b-1c3f,1c7e-1c7f,1cc0-1cc7," ..
+  "1cd3,2010-2027,2030-2043,2045-2051,2053-205e,207d-207e,208d-208e,2308-230b,2329-232a,2768-2775,27c5-27c6," ..
+  "27e6-27ef,2983-2998,29d8-29db,29fc-29fd,2cf9-2cfc,2cfe-2cff,2d70,2e00-2e2e,2e30-2e4f,2e52-2e5d,3001-3003," ..
+  "3008-3011,3014-301f,3030,303d,30a0,30fb,a4fe-a4ff,a60d-a60f,a673,a67e,a6f2-a6f7,a874-a877,a8ce-a8cf,a8f8-a8fa," ..
+  "a8fc,a92e-a92f,a95f,a9c1-a9cd,a9de-a9df,aa5c-aa5f,aade-aadf,aaf0-aaf1,abeb,fd3e-fd3f,fe10-fe19,fe30-fe52," ..
+  "fe54-fe61,fe63,fe68,fe6a-fe6b,ff01-ff03,ff05-ff0a,ff0c-ff0f,ff1a-ff1b,ff1f-ff20,ff3b-ff3d,ff3f,ff5b~ff5f," ..
+  "ff60-ff65"
+}
+local symbolRanges = {
+  "a2-a6,a8-a9,ac,ae-b1,b4,b8,d7,f7,2c2-2c5,2d2-2df,2e5-2eb,2ed,2ef-2ff,375,384-385,3f6,482,58d-58f,606-608,60b," ..
+  "60e-60f,6de,6e9,6fd-6fe,7f6,7fe-7ff,888,9f2-9f3,9fa-9fb,af1,b70,bf3-bfa,c7f,d4f,d79,e3f,f01-f03,f13,f15-f17," ..
+  "f1a-f1f,f34~f38,fbe-fc5,fc7-fcc,fce-fcf,fd5-fd8,109e-109f,1390-1399,166d,17db,1940,19de-19ff,1b61-1b6a," ..
+  "1b74-1b7c,1fbd,1fbf-1fc1,1fcd-1fcf,1fdd-1fdf,1fed-1fef,1ffd-1ffe,2044,2052,207a-207c,208a-208c,20a0-20c0," ..
+  "2100-2101,2103-2106,2108-2109,2114,2116-2118,211e-2123,2125~2129,212e,213a-213b,2140-2144,214a-214d,214f," ..
+  "218a-218b,2190-2307,230c-2328,232b-2429,2440-244a,249c-24e9,2500-2767,2794-27c4,27c7-27e5,27f0-2982,2999-29d7," ..
+  "29dc-29fb,29fe-2b73,2b76-2b95,2b97-2bff,2ce5-2cea,2e50-2e51,2e80-2e99,2e9b-2ef3,2f00-2fd5,2ff0-2fff,3004," ..
+  "3012-3013,3020,3036-3037,303e-303f,309b-309c,3190-3191,3196-319f,31c0-31e5,31ef,3200-321e,322a-3247,3250," ..
+  "3260-327f,328a-32b0,32c0-33ff,4dc0-4dff,a490-a4c6,a700-a716,a720-a721,a789-a78a,a828-a82b,a836-a839,aa77-aa79," ..
+  "ab5b,ab6a-ab6b,fb29,fbb2-fbc2,fd40-fd4f,fdcf,fdfc-fdff,fe62,fe64-fe66,fe69,ff04,ff0b,ff1c-ff1e,ff3e,ff40,ff5c," ..
+  "ff5e,ffe0-ffe6,ffe8-ffee,fffc-fffd"
+}
+local numericRanges = {
+  "b2-b3=2,b9=1,bc=1/4,bd=1/2,be=3/4,660-669=0,6f0-6f9=0,7c0-7c9=0,966-96f=0,9e6-9ef=0,9f4=1/16,9f5=1/8,9f6=3/16," ..
+  "9f7=1/4,9f8=3/4,9f9=16,a66-a6f=0,ae6-aef=0,b66-b6f=0,b72=1/4,b73=1/2,b74=3/4,b75=1/16,b76=1/8,b77=3/16," ..
+  "be6-bf0=0,bf1=100,bf2=1000,c66-c6f=0,c78-c7b=0,c7c-c7e=1,ce6-cef=0,d58=1/160,d59=1/40,d5a=3/80,d5b=1/20," ..
+  "d5c=1/10,d5d=3/20,d5e=1/5,d66-d70=0,d71=100,d72=1000,d73=1/4,d74=1/2,d75=3/4,d76=1/16,d77=1/8,d78=3/16," ..
+  "de6-def=0,e50-e59=0,ed0-ed9=0,f20-f29=0,f2a=1/2,f2b=3/2,f2c=5/2,f2d=7/2,f2e=9/2,f2f=11/2,f30=13/2,f31=15/2," ..
+  "f32=17/2,f33=-1/2,1040-1049=0,1090-1099=0,1369-1372=1,1373=20,1374=30,1375=40,1376=50,1377=60,1378=70,1379=80," ..
+  "137a=90,137b=100,137c=10000,16ee-16f0=17,17e0-17e9=0,17f0-17f9=0,1810-1819=0,1946-194f=0,19d0-19d9=0,19da=1," ..
+  "1a80-1a89=0,1a90-1a99=0,1b50-1b59=0,1bb0-1bb9=0,1c40-1c49=0,1c50-1c59=0,2070=0,2074-2079=4,2080-2089=0,2150=1/7," ..
+  "2151=1/9,2152=1/10,2153=1/3,2154=2/3,2155=1/5,2156=2/5,2157=3/5,2158=4/5,2159=1/6,215a=5/6,215b=1/8,215c=3/8," ..
+  "215d=5/8,215e=7/8,215f=1,2160-216b=1,216c=50,216d=100,216e=500,216f=1000,2170-217b=1,217c=50,217d=100,217e=500," ..
+  "217f=1000,2180=1000,2181=5000,2182=10000,2185=6,2186=50,2187=50000,2188=100000,2189=0,2460-2473=1,2474-2487=1," ..
+  "2488-249b=1,24ea=0,24eb-24f4=11,24f5-24fe=1,24ff=0,2776-277f=1,2780-2789=1,278a-2793=1,2cfd=1/2,3007=0," ..
+  "3021-3029=1,3038=10,3039=20,303a=30,3192-3195=1,3220-3229=1,3248=10,3249=20,324a=30,324b=40,324c=50,324d=60," ..
+  "324e=70,324f=80,3251-325f=21,3280-3289=1,32b1-32bf=36,a620-a629=0,a6e6-a6ee=1,a6ef=0,a830=1/4,a831=1/2,a832=3/4," ..
+  "a833=1/16,a834=1/8,a835=3/16,a8d0-a8d9=0,a900-a909=0,a9d0-a9d9=0,a9f0-a9f9=0,aa50-aa59=0,abf0-abf9=0,f96b=3," ..
+  "f973=10,f978=2,f9b2=0,f9d1=6,f9d3=6,f9fd=10,ff10-ff19=0"
+}
+
+local function fraction(text)
+  local n, d = text:match("^(-?%d+)/(%d+)$")
+  return n and tonumber(n) / tonumber(d) or 0
+end
+
 local function parseRanges(parts)
   local text = table.concat(parts, ",")
   local los, his, steps, deltas = {}, {}, {}, {}
   local n = 0
-  for lo, kind, hi, delta in text:gmatch("(%x+)([-~]?)(%x*)=?(-?%d*)") do
+  for lo, kind, hi, delta in text:gmatch("(%x+)([-~]?)(%x*)=?(-?[%d/]*)") do
     n = n + 1
     lo = tonumber(lo, 16)
     los[n] = lo
     his[n] = hi ~= "" and tonumber(hi, 16) or lo
     steps[n] = kind == "~" and 2 or 1
-    deltas[n] = tonumber(delta) or 0
+    deltas[n] = tonumber(delta) or fraction(delta)
   end
   return { los = los, his = his, steps = steps, deltas = deltas, n = n }
 end
@@ -209,6 +266,13 @@ local function inRanges(parts, c)
   return findRun(ranges[parts], c) ~= nil
 end
 
+-- The number of the char c, which a run of chars has counting up from its first (a fraction is a run of one).
+local function numeric(c)
+  local set = ranges[numericRanges]
+  local i = findRun(set, c)
+  return i and set.deltas[i] + (c - set.los[i]) or -1
+end
+
 local function mapped(parts, c)
   local set = ranges[parts]
   local i = findRun(set, c)
@@ -230,7 +294,10 @@ local function isDigit(c, index)
   if index then
     c = get(c, index)
   end
-  return (c >= 48 and c <= 57)
+  if c < 128 then
+    return c >= 48 and c <= 57
+  end
+  return inRanges(digitRanges, c)
 end
 
 -- https://msdn.microsoft.com/zh-cn/library/yyxz6h5w(v=vs.110).aspx
@@ -280,22 +347,25 @@ local Char = System.defStc("System.Char", {
     if index then
       c = get(c, index)
     end
-    return (c >= 48 and c <= 57) or c == 178 or c == 179 or c == 185 or c == 188 or c == 189 or c == 190
+    if c < 128 then
+      return c >= 48 and c <= 57
+    end
+    return inRanges(numberRanges, c)
   end,
   IsPunctuation = function (c, index)
     if index then
       c = get(c, index)
     end
-    if c < 256 then
+    if c < 128 then
       return (c >= 0x0021 and c <= 0x0023)
         or (c >= 0x0025 and c <= 0x002A)
         or (c >= 0x002C and c <= 0x002F)
         or (c >= 0x003A and c <= 0x003B)
         or (c >= 0x003F and c <= 0x0040)
         or (c >= 0x005B and c <= 0x005D)
-        or c == 0x5F or c == 0x7B or c == 0x007D or c == 0x00A1 or c == 0x00AB or c == 0x00AD or c == 0x00B7 or c == 0x00BB or c == 0x00BF
+        or c == 0x5F or c == 0x7B or c == 0x007D
     end
-    return false
+    return inRanges(punctuationRanges, c)
   end,
   IsSeparator = function (c, index)
     if index then
@@ -307,10 +377,10 @@ local Char = System.defStc("System.Char", {
     if index then
       c = get(c, index)
     end
-    if c < 256 then
-      return (c >= 162 and c <= 169) or (c >= 174 and c <= 177) or isSymbolTable[c] == true
+    if c < 128 then
+      return isSymbolTable[c] == true
     end
-    return false
+    return inRanges(symbolRanges, c)
   end,
   IsUpper = function (c, index)
     if index then
@@ -411,15 +481,15 @@ Char.IsBetween = function (c, minInclusive, maxInclusive)
   end
   return d >= 0
 end
--- The value of an ASCII digit; .NET also knows other scripts' digits and fractions.
+-- The value of a digit, fraction or other char that has one, as .NET, or -1.
 Char.GetNumericValue = function (c, index)
   if index then
     c = get(c, index)
   end
-  if isAsciiDigit(c) then
-    return c - 48
+  if c < 128 then
+    return isAsciiDigit(c) and c - 48 or -1
   end
-  return -1
+  return numeric(c)
 end
 Char.ToLowerInvariant = Char.ToLower
 Char.ToUpperInvariant = Char.ToUpper
