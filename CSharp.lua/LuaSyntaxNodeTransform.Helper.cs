@@ -335,9 +335,22 @@ namespace CSharpLua {
       }
     }
 
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<INamedTypeSymbol, object> staticLocalFunctionCounts_ = new();
+
     private static bool IsStaticLocalMethodEnableAddToType(IMethodSymbol symbol) {
       const int kMaxMemberCountLimit = 150;
-      return symbol.ContainingType.GetMembers().Length < kMaxMemberCountLimit;
+      // Each static local function added to its type is a local of the type's function beside the members, so the members
+      // and the functions together stay below the limit of 200 locals.
+      const int kMaxLocalCountLimit = 190;
+      var type = symbol.ContainingType;
+      int memberCount = type.GetMembers().Length;
+      if (memberCount >= kMaxMemberCountLimit) {
+        return false;
+      }
+      var functionCount = (int)staticLocalFunctionCounts_.GetValue(type, i => (object)i.DeclaringSyntaxReferences
+        .SelectMany(reference => reference.GetSyntax().DescendantNodes(node => node is not (BaseTypeDeclarationSyntax or DelegateDeclarationSyntax) || node == reference.GetSyntax()))
+        .Count(node => node is LocalFunctionStatementSyntax localFunction && localFunction.Modifiers.IsStatic()));
+      return memberCount + functionCount < kMaxLocalCountLimit;
     }
 
     private LuaIdentifierNameSyntax GetLocalMethodName(IMethodSymbol symbol, SyntaxNode node) {

@@ -654,7 +654,7 @@ namespace CSharpLua {
           var bodyExpression = node.ExpressionBody.AcceptExpression(this);
           function.AddStatement(bodyExpression);
         }
-        CurType.AddMethod(LuaIdentifierNameSyntax.__GC, function, false);
+        CurType.AddMethod(LuaIdentifierNameSyntax.__GC, function, false, null, IsMoreThanLocalVariables(ctorSymbol));
 
         PopFunction();
         methodInfos_.Pop();
