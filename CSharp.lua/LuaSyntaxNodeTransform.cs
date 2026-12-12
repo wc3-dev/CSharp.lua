@@ -1284,7 +1284,7 @@ namespace CSharpLua {
           }
           var returnStatement = new LuaReturnStatementSyntax(expression);
           functionExpression.AddStatement(returnStatement);
-          CurType.AddMethod(name, functionExpression, isPrivate);
+          CurType.AddMethod(name, functionExpression, isPrivate, null, IsMoreThanLocalVariables(symbol.GetMethod));
           hasGet = true;
           getMethod = new PropertyMethodResult(name);
         }
@@ -1349,7 +1349,7 @@ namespace CSharpLua {
           }
           PopFunction();
           var name = new LuaPropertyOrEventIdentifierNameSyntax(false, eventName);
-          CurType.AddMethod(name, functionExpression, isPrivate);
+          CurType.AddMethod(name, functionExpression, isPrivate, null, IsMoreThanLocalVariables(semanticModel_.GetDeclaredSymbol(accessor)));
           if (accessor.IsKind(SyntaxKind.RemoveAccessorDeclaration)) {
             name.IsGetOrAdd = false;
             removeMethod = new PropertyMethodResult(name, methodAttributes);
@@ -1405,7 +1405,7 @@ namespace CSharpLua {
           action(function, name);
           PopFunction();
           methodInfos_.Pop();
-          CurType.AddMethod(name, function, isPrivate);
+          CurType.AddMethod(name, function, isPrivate, null, IsMoreThanLocalVariables(accessorSymbol));
         }
 
         if (node.AccessorList != null) {
