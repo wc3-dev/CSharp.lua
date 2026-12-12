@@ -2180,6 +2180,120 @@ namespace CSharpLua {
       return new ClosureVariableSearcher(symbol, generator_).Find(root);
     }
 
+    private static readonly HashSet<string> collectionSizeChangingMethods_ = new() {
+      "Add", "AddRange", "AddFirst", "AddLast", "Insert", "InsertRange", "Remove", "RemoveAt", "RemoveAll", "RemoveRange", "RemoveFirst", "RemoveLast",
+      "RemoveWhere", "Clear", "Enqueue", "Dequeue", "TryDequeue", "Push", "Pop", "TryPop", "TryAdd", "TryRemove", "UnionWith", "ExceptWith",
+      "IntersectWith", "SymmetricExceptWith",
+    };
+
+    /// <summary>
+    /// A numeric Lua for reads its bound once, and C# reads it on every pass. When the bound reads the size of a collection
+    /// (x.Count, but not the Length of an array or a string, which cannot change) and the body, not counting a lambda or a
+    /// local function that is only declared, calls a member that changes the size of that same collection (Add, Remove,
+    /// Clear, Enqueue and the like) or sets a key of a dictionary of it, the loop must stay a while. A call that is followed
+    /// directly by a return, a throw or a break out of the loop does not read the bound again and is left out.
+    /// </summary>
+    private bool IsLoopBoundResized(ForStatementSyntax node, params ExpressionSyntax[] bounds) {
+      List<ExpressionSyntax> receivers = null;
+      foreach (var bound in bounds) {
+        if (bound == null) {
+          continue;
+        }
+        foreach (var access in bound.DescendantNodesAndSelf().OfType<MemberAccessExpressionSyntax>()) {
+          if (access.IsKind(SyntaxKind.SimpleMemberAccessExpression) && access.Name.Identifier.ValueText is "Count" or "Length"
+            && semanticModel_.GetSymbolInfo(access).Symbol is IPropertySymbol { IsStatic: false }) {
+            var type = semanticModel_.GetTypeInfo(access.Expression).Type;
+            if (type != null && type.TypeKind != TypeKind.Array && type.SpecialType != SpecialType.System_String) {
+              (receivers ??= new List<ExpressionSyntax>()).Add(access.Expression);
+            }
+          }
+        }
+      }
+
+      if (receivers == null) {
+        return false;
+      }
+
+      foreach (var descendant in node.Statement.DescendantNodesAndSelf(i => i is not (AnonymousFunctionExpressionSyntax or LocalFunctionStatementSyntax))) {
+        if (descendant is InvocationExpressionSyntax invocation) {
+          if (invocation.Expression is MemberAccessExpressionSyntax memberAccess && memberAccess.IsKind(SyntaxKind.SimpleMemberAccessExpression)
+            && collectionSizeChangingMethods_.Contains(memberAccess.Name.Identifier.ValueText)
+            && receivers.Exists(i => IsSameCollection(i, memberAccess.Expression))
+            && semanticModel_.GetSymbolInfo(invocation).Symbol is IMethodSymbol { IsStatic: false }
+            && !IsLeavingLoopAfter(invocation, node)) {
+            return true;
+          }
+        } else if (descendant is AssignmentExpressionSyntax { Left: ElementAccessExpressionSyntax elementAccess }) {
+          if (receivers.Exists(i => IsSameCollection(i, elementAccess.Expression))
+            && semanticModel_.GetTypeInfo(elementAccess.Expression).Type is { } type
+            && (type.Name == "IDictionary" || type.AllInterfaces.Any(i => i.Name == "IDictionary"))) {
+            return true;
+          }
+        }
+      }
+      return false;
+    }
+
+    private bool IsSameCollection(ExpressionSyntax left, ExpressionSyntax right) {
+      var leftSymbol = GetPlainReadSymbol(left);
+      var rightSymbol = GetPlainReadSymbol(right);
+      if (leftSymbol != null && rightSymbol != null) {
+        return leftSymbol.EQ(rightSymbol);
+      }
+      return SyntaxFactory.AreEquivalent(left, right);
+    }
+
+    // The symbol of a local, a parameter, a field or a property read by its name or through this.
+    private ISymbol GetPlainReadSymbol(ExpressionSyntax expression) {
+      while (expression is ParenthesizedExpressionSyntax parenthesized) {
+        expression = parenthesized.Expression;
+      }
+      if (expression is MemberAccessExpressionSyntax { Expression: ThisExpressionSyntax } thisAccess && thisAccess.IsKind(SyntaxKind.SimpleMemberAccessExpression)) {
+        expression = thisAccess.Name;
+      }
+      if (expression is IdentifierNameSyntax) {
+        var symbol = semanticModel_.GetSymbolInfo(expression).Symbol;
+        if (symbol is ILocalSymbol or IParameterSymbol or IFieldSymbol or IPropertySymbol) {
+          return symbol;
+        }
+      }
+      return null;
+    }
+
+    private static bool IsLeavingLoopAfter(InvocationExpressionSyntax invocation, ForStatementSyntax loop) {
+      var statement = invocation.Ancestors().OfType<StatementSyntax>().First();
+      if (statement is ReturnStatementSyntax) {
+        return true;
+      }
+      if (statement is ThrowStatementSyntax) {
+        return !IsInsideTryOf(statement, loop);
+      }
+      if (statement is not ExpressionStatementSyntax expressionStatement || expressionStatement.Expression != invocation) {
+        return false;
+      }
+      var following = statement.Parent switch {
+        BlockSyntax block => block.Statements,
+        SwitchSectionSyntax section => section.Statements,
+        _ => default,
+      };
+      int index = following.IndexOf(statement);
+      if (index < 0 || index + 1 >= following.Count) {
+        return false;
+      }
+      var next = following[index + 1];
+      return next switch {
+        ReturnStatementSyntax => true,
+        ThrowStatementSyntax => !IsInsideTryOf(next, loop),
+        BreakStatementSyntax => !next.Ancestors().TakeWhile(i => i != loop).Any(i => i is ForStatementSyntax or ForEachStatementSyntax or WhileStatementSyntax or DoStatementSyntax or SwitchStatementSyntax),
+        _ => false,
+      };
+    }
+
+    // A throw inside a try block of the loop may be caught there, and the loop goes on.
+    private static bool IsInsideTryOf(StatementSyntax statement, ForStatementSyntax loop) {
+      return statement.Ancestors().TakeWhile(i => i != loop).OfType<TryStatementSyntax>().Any();
+    }
+
     private LuaNumericalForStatementSyntax GetNumericalForStatement(ForStatementSyntax node) {
       if (node.Declaration == null || node.Declaration.Variables.Count > 1) {
         goto Fail;
@@ -2229,6 +2343,10 @@ namespace CSharpLua {
 
       var condition = (BinaryExpressionSyntax)node.Condition;
       if (!IsNumericalForVariableMatch(condition.Left, variable.Identifier)) {
+        goto Fail;
+      }
+
+      if (IsLoopBoundResized(node, condition.Right, (node.Incrementors.First() as AssignmentExpressionSyntax)?.Right)) {
         goto Fail;
       }
 
