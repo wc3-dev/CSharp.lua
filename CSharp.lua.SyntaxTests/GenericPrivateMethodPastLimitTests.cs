@@ -28,13 +28,13 @@ namespace CSharpLua.SyntaxTests {
   string Own<T>(string label, T value) => label + value;
   string Own2<T>(string label) where T : Base, new() => label + new T().Id;
   public string At<T>(T value) => Own<T>(""a"", value);
-  public string At2<T>() where T : Base, new() => Own2<T>(""b"") + Own<T>(""c"", new T().Id);
+  public string At2<T>() where T : Base, new() => Own2<T>(""b"") + Own<T>(""c"", new T());
   public string Plain() => Own<int>(""d"", 4) + Own(""e"", ""f"");
 ";
       SameAsNet.Prints(@"
 var m = new Many();
 Console.WriteLine(m.At(5) + "" "" + m.At2<Base>() + "" "" + m.Plain() + "" "" + m.F199());", @"
-class Base { public virtual string Id => ""base""; }
+class Base { public virtual string Id => ""base""; public override string ToString() => Id; }
 " + Class(members));
     }
   }
