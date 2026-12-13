@@ -106,7 +106,7 @@ namespace CSharpLua {
     }
 
     public ProjectReference(string path, string configuration = "Release", string platform = "AnyCPU")
-      : this(new Cake.Core.IO.FilePath(path.EndsWith(".csproj") ? path : Directory.EnumerateFiles(path, "*.csproj", SearchOption.TopDirectoryOnly).Single()),
+      : this(new Cake.Core.IO.FilePath(path.EndsWith(".csproj", StringComparison.Ordinal) ? path : Directory.EnumerateFiles(path, "*.csproj", SearchOption.TopDirectoryOnly).Single()),
           Environment.CurrentDirectory,
           null,
           configuration,
