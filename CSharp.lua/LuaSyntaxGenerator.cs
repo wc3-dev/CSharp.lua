@@ -1314,7 +1314,9 @@ namespace CSharpLua {
     // order the threads happen to reach them, and each takes the first number that is free (getDefault1, getDefault2...), so
     // the numbers followed that order. They are numbered in an order of their own instead: the base class's first, then the
     // order of the declarations (the files as they were given, then the position in the file), then by name.
-    private List<ISymbol> GetRefactorNamesInOrder() {
+    private List<ISymbol> GetRefactorNamesInOrder() => InDeclarationOrder(refactorNames_);
+
+    private List<ISymbol> InDeclarationOrder(IEnumerable<ISymbol> symbols) {
       var treeIndexes = new Dictionary<SyntaxTree, int>();
       foreach (var tree in compilation_.SyntaxTrees) {
         treeIndexes.Add(tree, treeIndexes.Count);
@@ -1336,7 +1338,7 @@ namespace CSharpLua {
         return (int.MaxValue, 0);
       }
 
-      return refactorNames_
+      return symbols
         .Select(symbol => (symbol, depth: Depth(symbol), position: Position(symbol), name: symbol.ToDisplayString()))
         .OrderBy(i => i.depth)
         .ThenBy(i => i.position.Tree)
@@ -1526,7 +1528,8 @@ namespace CSharpLua {
     }
 
     private void CheckRefactorInnerNames() {
-      foreach (var (symbol, value) in propertyOrEventInnerFieldNames_) {
+      foreach (var symbol in InDeclarationOrder(propertyOrEventInnerFieldNames_.Keys)) {
+        var value = propertyOrEventInnerFieldNames_[symbol];
         string newName = GetInnerGetRefactorName(symbol);
         value.Update(newName);
         TryAddNewUsedName(symbol.ContainingType, newName);
