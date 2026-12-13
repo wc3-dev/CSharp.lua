@@ -77,6 +77,9 @@ namespace CSharpLua {
       public bool IsCommentsDisabled { get; set; }
       public bool IsNotConstantForEnum { get; set; }
       public bool IsNoConcurrent { get; set; }
+      // For the tests: the order, as indexes of the syntax trees, in which the trees are transformed one after the other
+      // (the result is still in the order of the trees). Left null, the trees are transformed as IsNoConcurrent says.
+      internal IReadOnlyList<int> TransformOrder { get; set; }
 
       public SettingInfo() {
         Indent = 2;
@@ -284,7 +287,14 @@ namespace CSharpLua {
 
     private IEnumerable<LuaCompilationUnitSyntax> Create(bool isSingleFile = false) {
       List<LuaCompilationUnitSyntax> luaCompilationUnits;
-      if (IsConcurrent) {
+      if (Setting.TransformOrder != null) {
+        var trees = compilation_.SyntaxTrees.ToList();
+        var units = new LuaCompilationUnitSyntax[trees.Count];
+        foreach (int index in Setting.TransformOrder) {
+          units[index] = CreateCompilationUnit(trees[index], isSingleFile);
+        }
+        luaCompilationUnits = units.ToList();
+      } else if (IsConcurrent) {
         try {
           var tasks = compilation_.SyntaxTrees.Select(i => CreateCompilationUnitAsync(i, isSingleFile));
           luaCompilationUnits = Task.WhenAll(tasks).Result.ToList();
