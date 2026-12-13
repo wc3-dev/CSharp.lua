@@ -125,7 +125,7 @@ namespace CSharpLua {
     private static readonly ConditionalWeakTable<SyntaxNode, HashSet<string>> localVarNames_ = new();
     private static readonly ConditionalWeakTable<SyntaxNode, HashSet<string>> identifierNames_ = new();
 
-    private static bool IsLocalVarExists(string name, SyntaxNode root) {
+    internal static bool IsLocalVarExists(string name, SyntaxNode root) {
       var names = localVarNames_.GetValue(root, node => {
         var collector = new LocalVarCollector();
         collector.Visit(node);
@@ -183,7 +183,7 @@ namespace CSharpLua {
       return (parent, body);
     }
 
-    private static BlockSyntax FindParentMethodBody(SyntaxNode node) {
+    internal static BlockSyntax FindParentMethodBody(SyntaxNode node) {
       return FindParentMethodDeclaration(node).body;
     }
 
@@ -337,7 +337,7 @@ namespace CSharpLua {
 
     private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<INamedTypeSymbol, object> staticLocalFunctionCounts_ = new();
 
-    private static bool IsStaticLocalMethodEnableAddToType(IMethodSymbol symbol) {
+    internal static bool IsStaticLocalMethodEnableAddToType(IMethodSymbol symbol) {
       const int kMaxMemberCountLimit = 150;
       // Each static local function added to its type is a local of the type's function beside the members, so the members
       // and the functions together stay below the limit of 200 locals.
@@ -364,7 +364,8 @@ namespace CSharpLua {
         string name = symbol.Name;
         if (localFunctionNode.Modifiers.IsStatic() && IsStaticLocalMethodEnableAddToType(symbol)) {
           Utility.IsIdentifierIllegal(ref name);
-          name = generator_.GetUniqueNameInType(symbol.ContainingType, name, newName => {
+          // The name DecideNamesInOrder gave it, or the first that is free now.
+          name = generator_.GetStaticLocalFunctionName(symbol) ?? generator_.GetUniqueNameInType(symbol.ContainingType, name, newName => {
             if (LuaSyntaxNode.IsMethodReservedWord(newName)) {
               return false;
             }

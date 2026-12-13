@@ -50,7 +50,13 @@ namespace CSharpLua {
         return c;
       }
 
-      return other.Node.Members.Count.CompareTo(Node.Members.Count);
+      c = other.Node.Members.Count.CompareTo(Node.Members.Count);
+      if (c != 0) {
+        return c;
+      }
+
+      // Two parts of the same size in one file stand in the order they are written, not the order the threads added them.
+      return Node.SpanStart.CompareTo(other.Node.SpanStart);
     }
   }
 
@@ -77,6 +83,9 @@ namespace CSharpLua {
       public bool IsCommentsDisabled { get; set; }
       public bool IsNotConstantForEnum { get; set; }
       public bool IsNoConcurrent { get; set; }
+      // For the tests: the order, as indexes of the syntax trees, in which the trees are transformed one after the other
+      // (the result is still in the order of the trees). Left null, the trees are transformed as IsNoConcurrent says.
+      internal IReadOnlyList<int> TransformOrder { get; set; }
 
       public SettingInfo() {
         Indent = 2;
@@ -178,7 +187,9 @@ namespace CSharpLua {
     private readonly ConcurrentDictionary<INamedTypeSymbol, ConcurrentList<PartialTypeDeclaration>> partialTypes_ = new(SymbolEqualityComparer.Default);
     private readonly ImmutableList<string> fileBanner_;
     private readonly ImmutableHashSet<string> monoBehaviourSpecialMethodNames_;
-    private ImmutableList<LuaExpressionSyntax> assemblyAttributes_ = ImmutableList<LuaExpressionSyntax>.Empty;
+    // The attributes of each file, which are written in the order of the files, not of the threads that read them.
+    private readonly ConcurrentDictionary<int, List<LuaExpressionSyntax>> assemblyAttributes_ = new();
+    private readonly Dictionary<SyntaxTree, int> treeIndexes_ = new();
     private readonly ConcurrentDictionary<INamedTypeSymbol, ConcurrentHashSet<INamedTypeSymbol>> genericImportDepends_ = new(SymbolEqualityComparer.Default);
     private IMethodSymbol mainEntryPoint_;
     public INamedTypeSymbol SystemExceptionTypeSymbol { get; }
@@ -254,6 +265,9 @@ namespace CSharpLua {
     public LuaSyntaxGenerator(IEnumerable<(string Text, string Path)> codes, IEnumerable<Stream> libs, IEnumerable<string> cscArguments, IEnumerable<Stream> metas, SettingInfo setting, IEnumerable<string> fileBannerLines = null) {
       Setting = setting;
       (compilation_, CommandLineArguments) = BuildCompilation(codes, libs, cscArguments);
+      foreach (var tree in compilation_.SyntaxTrees) {
+        treeIndexes_.Add(tree, treeIndexes_.Count);
+      }
       XmlMetaProvider = new XmlMetaProvider(this, metas);
       if (Setting.ExportEnums != null) {
         exportEnums_.UnionWith(Setting.ExportEnums);
@@ -269,6 +283,7 @@ namespace CSharpLua {
         }
       }
       DoPretreatment();
+      DecideNamesInOrder();
     }
 
     private LuaCompilationUnitSyntax CreateCompilationUnit(SyntaxTree syntaxTree, bool isSingleFile) {
@@ -284,7 +299,14 @@ namespace CSharpLua {
 
     private IEnumerable<LuaCompilationUnitSyntax> Create(bool isSingleFile = false) {
       List<LuaCompilationUnitSyntax> luaCompilationUnits;
-      if (IsConcurrent) {
+      if (Setting.TransformOrder != null) {
+        var trees = compilation_.SyntaxTrees.ToList();
+        var units = new LuaCompilationUnitSyntax[trees.Count];
+        foreach (int index in Setting.TransformOrder) {
+          units[index] = CreateCompilationUnit(trees[index], isSingleFile);
+        }
+        luaCompilationUnits = units.ToList();
+      } else if (IsConcurrent) {
         try {
           var tasks = compilation_.SyntaxTrees.Select(i => CreateCompilationUnitAsync(i, isSingleFile));
           luaCompilationUnits = Task.WhenAll(tasks).Result.ToList();
@@ -606,7 +628,7 @@ namespace CSharpLua {
 
     private void CheckPartialTypes() {
       while (partialTypes_.Count > 0) {
-        var types = partialTypes_.Values.ToArray();
+        var types = partialTypes_.OrderBy(i => i.Key.ToDisplayString(), StringComparer.Ordinal).Select(i => i.Value).ToArray();
         partialTypes_.Clear();
         foreach (var typeDeclarations in types) {
           var sortedTypeDeclarations = typeDeclarations.OrderBy(x => x).ToList();
@@ -724,8 +746,14 @@ namespace CSharpLua {
       mainEntryPoint_ = symbol;
     }
 
-    public void WithAssemblyAttributes(List<LuaExpressionSyntax> attributes) {
-      assemblyAttributes_ = assemblyAttributes_.AddRange(attributes);
+    internal void WithAssemblyAttributes(SyntaxTree syntaxTree, List<LuaExpressionSyntax> attributes) {
+      if (attributes.Count > 0) {
+        assemblyAttributes_.AddOrUpdate(treeIndexes_[syntaxTree], _ => new List<LuaExpressionSyntax>(attributes), (_, list) => { list.AddRange(attributes); return list; });
+      }
+    }
+
+    private List<LuaExpressionSyntax> GetAssemblyAttributes() {
+      return assemblyAttributes_.OrderBy(i => i.Key).SelectMany(i => i.Value).ToList();
     }
 
     private void ExportManifestFile(List<string> moduleFiles, string outFolder) {
@@ -764,9 +792,10 @@ namespace CSharpLua {
       }
 
       bool hasNormalAttribute = false;
-      if (assemblyAttributes_.Count > 0) {
+      var assemblyAttributes = GetAssemblyAttributes();
+      if (assemblyAttributes.Count > 0) {
         const string kAssemblyFields = "System.Reflection.Assembly";
-        foreach (var attribute in assemblyAttributes_) {
+        foreach (var attribute in assemblyAttributes) {
           var invocation = (LuaInvocationExpressionSyntax)attribute;
           if (invocation.Expression is LuaIdentifierNameSyntax identifierName) {
             string type = identifierName.ValueText;
@@ -802,7 +831,8 @@ namespace CSharpLua {
     private void AddGenericImportDependTo(HashSet<INamedTypeSymbol> parentTypes, INamedTypeSymbol type) {
       var set = genericImportDepends_.GetOrDefault(type);
       if (set != null) {
-        parentTypes.UnionWith(set);
+        // The set has no order of its own (it is in the order of the hash codes of the symbols).
+        parentTypes.UnionWith(set.OrderBy(i => i.ToDisplayString(), StringComparer.Ordinal));
       }
     }
 
@@ -826,9 +856,15 @@ namespace CSharpLua {
     private readonly Dictionary<INamedTypeSymbol, HashSet<INamedTypeSymbol>> extends_ = new(SymbolEqualityComparer.Default);
     private readonly Dictionary<INamedTypeSymbol, HashSet<INamedTypeSymbol>> implicitExtends_ = new(SymbolEqualityComparer.Default);
 
-    private readonly Dictionary<ISymbol, LuaSymbolNameSyntax> memberNames_ = new(SymbolEqualityComparer.Default);
+    private readonly ConcurrentDictionary<ISymbol, LuaSymbolNameSyntax> memberNames_ = new(SymbolEqualityComparer.Default);
+    // The names a type's members and static local functions have taken, or are refused (the lock is typeUsedNames_'s own).
     private readonly Dictionary<INamedTypeSymbol, HashSet<string>> typeUsedNames_ = new(SymbolEqualityComparer.Default);
-    private readonly HashSet<ISymbol> refactorNames_ = new(SymbolEqualityComparer.Default);
+    private readonly ConcurrentHashSet<ISymbol> refactorNames_ = new(SymbolEqualityComparer.Default);
+    // The symbols whose own group of same-named members has been looked at (GetAllTypeSameName), and the symbols GetMemberName
+    // has been through: a member another's group put in memberNames_ has still to have its own group looked at.
+    private readonly ConcurrentHashSet<ISymbol> sameNameGroupsChecked_ = new(SymbolEqualityComparer.Default);
+    private readonly ConcurrentHashSet<ISymbol> memberNamesChecked_ = new(SymbolEqualityComparer.Default);
+    private readonly ConcurrentDictionary<ISymbol, string> staticLocalFunctionNames_ = new(SymbolEqualityComparer.Default);
     private readonly Dictionary<ISymbol, string> memberIllegalNames_ = new(SymbolEqualityComparer.Default);
 
     internal bool IsNeedRefactorName(ISymbol symbol) => refactorNames_.Contains(symbol);
@@ -873,17 +909,52 @@ namespace CSharpLua {
 
     internal LuaIdentifierNameSyntax GetMemberName(ISymbol symbol) {
       Utility.CheckOriginalDefinition(ref symbol);
-      var name = memberNames_.GetOrDefault(symbol);
-      if (name == null) {
-        lock(memberNames_) {
-          name = memberNames_.GetOrAdd(symbol, symbol => {
-            var identifierName = InternalGetMemberName(symbol);
-            CheckMemberBadName(identifierName.ValueText, symbol);
-            return new LuaSymbolNameSyntax(identifierName);
-          });
+      if (memberNames_.TryGetValue(symbol, out var name) && memberNamesChecked_.Contains(symbol)) {
+        return name;
+      }
+
+      lock (memberNames_) {
+        if (!memberNames_.TryGetValue(symbol, out name)) {
+          var identifierName = InternalGetMemberName(symbol);
+          CheckMemberBadName(identifierName.ValueText, symbol);
+          name = new LuaSymbolNameSyntax(identifierName);
+          memberNames_[symbol] = name;
+        } else if (TryGetSameNameRoot(symbol, out var root)) {
+          // Another member's group named it. Its own group, which may count it as it counts others, is looked at as well, so
+          // that the members that are renamed are the same whichever member is asked first.
+          GetAllTypeSameName(root);
         }
+        memberNamesChecked_.Add(symbol);
       }
       return name;
+    }
+
+    // Whether a member is numbered with the others of its name in its own and its base classes (GetAllTypeSameName), and the
+    // member that sets the name if it overrides.
+    private bool TryGetSameNameRoot(ISymbol symbol, out ISymbol root) {
+      root = symbol;
+      if (symbol.Kind == SymbolKind.Method) {
+        if (XmlMetaProvider.GetMethodMapName((IMethodSymbol)symbol) != null) {
+          return false;
+        }
+      } else if (symbol.Kind == SymbolKind.Property) {
+        if (XmlMetaProvider.GetPropertyMapName((IPropertySymbol)symbol) != null) {
+          return false;
+        }
+      }
+
+      if (!IsFromLuaModule(symbol)) {
+        return false;
+      }
+
+      if (symbol.IsStatic && symbol.ContainingType.IsStatic) {
+        return false;
+      }
+
+      while (root.IsOverride) {
+        root = root.OverriddenSymbol();
+      }
+      return true;
     }
 
     private void CheckMemberBadName(string originalString, ISymbol symbol) {
@@ -975,6 +1046,7 @@ namespace CSharpLua {
     }
 
     private LuaIdentifierNameSyntax GetAllTypeSameName(ISymbol symbol) {
+      sameNameGroupsChecked_.Add(symbol);
       List<ISymbol> sameNameMembers = GetSameNameMembers(symbol);
       LuaIdentifierNameSyntax symbolExpression = null;
       int index = 0;
@@ -984,7 +1056,7 @@ namespace CSharpLua {
         } else {
           if (!memberNames_.ContainsKey(member)) {
             LuaIdentifierNameSyntax identifierName = GetSymbolBaseName(member);
-            memberNames_.Add(member, new LuaSymbolNameSyntax(identifierName));
+            memberNames_.TryAdd(member, new LuaSymbolNameSyntax(identifierName));
           }
         }
         if (index > 0) {
@@ -1000,16 +1072,14 @@ namespace CSharpLua {
       return symbolExpression;
     }
 
+    // Written once per symbol, whichever file asks first (a property's inner field is read in a part of a partial class
+    // before it is declared in another).
     internal LuaIdentifierNameSyntax AddInnerName(ISymbol symbol) {
-      string name = GetSymbolBaseName(symbol);
-      LuaSymbolNameSyntax symbolName = new LuaSymbolNameSyntax(name);
-      bool success = propertyOrEventInnerFieldNames_.TryAdd(symbol, symbolName);
-      Contract.Assert(success);
-      return symbolName;
+      return propertyOrEventInnerFieldNames_.GetOrAdd(symbol, s => new LuaSymbolNameSyntax(GetSymbolBaseName(s)));
     }
 
     internal LuaIdentifierNameSyntax GetInnerName(ISymbol symbol) {
-      return propertyOrEventInnerFieldNames_.GetOrDefault(symbol) ?? AddInnerName(symbol);
+      return AddInnerName(symbol);
     }
 
     private string GetSymbolBaseName(ISymbol symbol) {
@@ -1061,7 +1131,7 @@ namespace CSharpLua {
           symbolExpression = identifierName;
         } else {
           if (!memberNames_.ContainsKey(member)) {
-            memberNames_.Add(member, new LuaSymbolNameSyntax(identifierName));
+            memberNames_.TryAdd(member, new LuaSymbolNameSyntax(identifierName));
           }
         }
         ++index;
@@ -1090,7 +1160,9 @@ namespace CSharpLua {
     }
 
     private bool TryAddNewUsedName(INamedTypeSymbol type, string newName) {
-      return typeUsedNames_.TryAdd(type, newName);
+      lock (typeUsedNames_) {
+        return typeUsedNames_.TryAdd(type, newName);
+      }
     }
 
     internal string GetUniqueNameInType(INamedTypeSymbol type, string name, Func<string, bool> checker) {
@@ -1099,10 +1171,19 @@ namespace CSharpLua {
         string newName = index != 0 ? name + index : name;
         if (IsCurTypeNameEnable(type, newName) && checker(newName)) {
           TryAddNewUsedName(type, name);
+          // The number it took is a name taken too (a function named Local1 is not given Local1 again).
+          if (index != 0) {
+            TryAddNewUsedName(type, newName);
+          }
           return newName;
         }
         ++index;
       }
+    }
+
+    // The name a static local function is written with, which DecideNamesInOrder has settled, or null.
+    internal string GetStaticLocalFunctionName(ISymbol symbol) {
+      return staticLocalFunctionNames_.GetOrDefault(symbol.OriginalDefinition);
     }
 
     private List<ISymbol> GetStaticClassSameNameMembers(ISymbol symbol) {
@@ -1317,11 +1398,6 @@ namespace CSharpLua {
     private List<ISymbol> GetRefactorNamesInOrder() => InDeclarationOrder(refactorNames_);
 
     private List<ISymbol> InDeclarationOrder(IEnumerable<ISymbol> symbols) {
-      var treeIndexes = new Dictionary<SyntaxTree, int>();
-      foreach (var tree in compilation_.SyntaxTrees) {
-        treeIndexes.Add(tree, treeIndexes.Count);
-      }
-
       int Depth(ISymbol symbol) {
         int depth = 0;
         for (var type = symbol.ContainingType?.BaseType; type != null; type = type.BaseType) {
@@ -1332,7 +1408,7 @@ namespace CSharpLua {
 
       (int Tree, int Position) Position(ISymbol symbol) {
         var reference = symbol.DeclaringSyntaxReferences.FirstOrDefault();
-        if (reference != null && treeIndexes.TryGetValue(reference.SyntaxTree, out int tree)) {
+        if (reference != null && treeIndexes_.TryGetValue(reference.SyntaxTree, out int tree)) {
           return (tree, reference.Span.Start);
         }
         return (int.MaxValue, 0);
@@ -1481,7 +1557,9 @@ namespace CSharpLua {
     }
 
     private bool IsTypeNameUsed(INamedTypeSymbol typeSymbol, string newName) {
-      return typeUsedNames_.Contains(typeSymbol, newName);
+      lock (typeUsedNames_) {
+        return typeUsedNames_.Contains(typeSymbol, newName);
+      }
     }
 
     private bool IsNewNameEnable(INamedTypeSymbol typeSymbol, string checkName1, string checkName2, bool isPrivate) {
@@ -1771,6 +1849,104 @@ namespace CSharpLua {
 
     private void DoPretreatment() {
       _ = new PretreatmentChecker(this);
+    }
+
+    // The names that are given to what is asked for first (a member's name among those it is numbered with, the names of the
+    // members of a static class, a static local function's) are decided here, before the files are transformed, and in the order
+    // of the declarations: a type's members as they are written, the static local functions in each of them as they are written.
+    // Left to the transforms they went to the file that was read first, which with concurrent transforms is the one a thread
+    // reached first. Whatever fails here is left for the transform to meet.
+    private void DecideNamesInOrder() {
+      foreach (var tree in compilation_.SyntaxTrees) {
+        DecideNamesInOrder(GetSemanticModel(tree), tree.GetRoot());
+      }
+    }
+
+    private void DecideNamesInOrder(SemanticModel semanticModel, SyntaxNode node) {
+      foreach (var member in node.ChildNodes()) {
+        switch (member) {
+          case BaseNamespaceDeclarationSyntax or CompilationUnitSyntax:
+            DecideNamesInOrder(semanticModel, member);
+            break;
+          case TypeDeclarationSyntax type:
+            DecideNamesOfType(semanticModel, type);
+            break;
+        }
+      }
+    }
+
+    private void DecideNamesOfType(SemanticModel semanticModel, TypeDeclarationSyntax type) {
+      foreach (var member in type.Members) {
+        if (member is TypeDeclarationSyntax nested) {
+          DecideNamesOfType(semanticModel, nested);
+          continue;
+        }
+
+        foreach (var symbol in GetNamedSymbols(semanticModel, member)) {
+          TryDecideName(() => GetMemberName(symbol));
+        }
+
+        foreach (var localFunction in member.DescendantNodes().OfType<LocalFunctionStatementSyntax>()) {
+          if (localFunction.Modifiers.IsStatic()) {
+            TryDecideName(() => DecideStaticLocalFunctionName(semanticModel, localFunction));
+          }
+        }
+      }
+
+      // A record's positional parameters are its properties.
+      if (type is RecordDeclarationSyntax { ParameterList: not null } && semanticModel.GetDeclaredSymbol(type) is INamedTypeSymbol typeSymbol) {
+        foreach (var property in typeSymbol.GetMembers().OfType<IPropertySymbol>().Where(i => i.DeclaringSyntaxReferences.Any(r => r.GetSyntax() is ParameterSyntax))) {
+          TryDecideName(() => GetMemberName(property));
+        }
+      }
+    }
+
+    private static void TryDecideName(Action action) {
+      try {
+        action();
+      } catch (Exception) {
+        // The transform asks again and meets it as it always did.
+      }
+    }
+
+    // What the transform asks the name of when it reaches the declaration (not a constant, which is read as its value).
+    private static IEnumerable<ISymbol> GetNamedSymbols(SemanticModel semanticModel, MemberDeclarationSyntax member) {
+      switch (member) {
+        case MethodDeclarationSyntax or PropertyDeclarationSyntax or IndexerDeclarationSyntax or EventDeclarationSyntax: {
+          var symbol = semanticModel.GetDeclaredSymbol(member);
+          if (symbol != null) {
+            yield return symbol;
+          }
+          break;
+        }
+        case BaseFieldDeclarationSyntax field when !field.Modifiers.Any(i => i.IsKind(SyntaxKind.ConstKeyword)): {
+          foreach (var variable in field.Declaration.Variables) {
+            var symbol = semanticModel.GetDeclaredSymbol(variable);
+            if (symbol != null) {
+              yield return symbol;
+            }
+          }
+          break;
+        }
+      }
+    }
+
+    private void DecideStaticLocalFunctionName(SemanticModel semanticModel, LocalFunctionStatementSyntax localFunction) {
+      if (semanticModel.GetDeclaredSymbol(localFunction) is not IMethodSymbol symbol || !LuaSyntaxNodeTransform.IsStaticLocalMethodEnableAddToType(symbol)) {
+        return;
+      }
+
+      string name = symbol.Name;
+      Utility.IsIdentifierIllegal(ref name);
+      name = GetUniqueNameInType(symbol.ContainingType, name, newName => {
+        if (LuaSyntaxNode.IsMethodReservedWord(newName)) {
+          return false;
+        }
+        var body = LuaSyntaxNodeTransform.FindParentMethodBody(localFunction);
+        Contract.Assert(body != null);
+        return !LuaSyntaxNodeTransform.IsLocalVarExists(newName, body);
+      });
+      staticLocalFunctionNames_[symbol.OriginalDefinition] = name;
     }
 
     private void AddImplicitInterfaceImplementation(ISymbol implementationMember, ISymbol interfaceMember) {
