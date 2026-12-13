@@ -143,6 +143,7 @@ local leafKey = {}
 
 local function multiKey(t, f, ...)
   local n = select("#", ...)
+  if n == 0 then error("1 is nil") end
   for i = 1, n do
     local arg = select(i, ...)
     if not arg then error(i .. " is nil") end
