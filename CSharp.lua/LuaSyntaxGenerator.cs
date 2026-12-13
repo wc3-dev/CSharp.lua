@@ -2046,6 +2046,10 @@ namespace CSharpLua {
     }
 
     public bool IsMoreThanLocalVariables(ISymbol symbol) {
+      // A call of a generic method names a constructed method (Own<T>() in a generic caller), which is not found among its
+      // type's members, which hold the method as it is declared: it read as the first one of its class, a local, while its
+      // definition past the limit was written on the class's table.
+      symbol = symbol.OriginalDefinition;
       Contract.Assert(IsFromCode(symbol));
       return isMoreThanLocalVariables_.GetOrAdd(symbol, symbol => {
         const int kMaxLocalVariablesCount = LuaSyntaxNode.kLocalVariablesMaxCount - 5;
