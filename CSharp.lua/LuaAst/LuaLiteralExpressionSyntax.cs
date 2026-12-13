@@ -81,12 +81,12 @@ namespace CSharpLua.LuaAst {
       int count = 0;
       while (true) {
         string equalsToken = new string(equals, count);
-        if (value.StartsWith(equalsToken + OpenBracket)) {
+        if (value.StartsWith(equalsToken + OpenBracket, System.StringComparison.Ordinal)) {
           ++count;
           continue;
         }
 
-        if (value.EndsWith(equalsToken + CloseBracket)) {
+        if (value.EndsWith(equalsToken + CloseBracket, System.StringComparison.Ordinal)) {
           ++count;
           continue;
         }

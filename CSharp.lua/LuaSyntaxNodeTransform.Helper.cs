@@ -476,8 +476,8 @@ namespace CSharpLua {
             switch (key[0])
             {
               case '`': {
-                if (key.StartsWith("``")) {
-                  if (int.TryParse(key[2..], out int classTypeIndex)) {
+                if (key.StartsWith("``", StringComparison.Ordinal)) {
+                  if (int.TryParse(key[2..], NumberStyles.Integer, CultureInfo.InvariantCulture, out int classTypeIndex)) {
                     var classType = (INamedTypeSymbol)semanticModel_.GetTypeInfo(targetExpression).Type;
                     var typeArgument = classType.TypeArguments.GetOrDefault(classTypeIndex);
                     if (typeArgument != null) {
@@ -485,11 +485,11 @@ namespace CSharpLua {
                       AddCodeTemplateExpression(typeName, comma, codeTemplateExpression);
                     }
                   }
-                } else if (int.TryParse(key[1..], out int typeIndex)) {
+                } else if (int.TryParse(key[1..], NumberStyles.Integer, CultureInfo.InvariantCulture, out int typeIndex)) {
                   var typeArgument = typeArguments.GetOrDefault(typeIndex);
                   if (typeArgument != null) {
                     LuaExpressionSyntax typeName;
-                    if (typeArgument.TypeKind == TypeKind.Enum && codeTemplate.StartsWith("System.Enum")) {
+                    if (typeArgument.TypeKind == TypeKind.Enum && codeTemplate.StartsWith("System.Enum", StringComparison.Ordinal)) {
                       typeName = GetTypeShortName(typeArgument);
                       AddExportEnum(typeArgument);
                     } else {
@@ -501,7 +501,7 @@ namespace CSharpLua {
                 break;
               }
               case '*': {
-                if (int.TryParse(key[1..], out int paramsIndex)) {
+                if (int.TryParse(key[1..], NumberStyles.Integer, CultureInfo.InvariantCulture, out int paramsIndex)) {
                   LuaSequenceListExpressionSyntax sequenceList = new LuaSequenceListExpressionSyntax();
                   foreach (var argument in arguments.Skip(paramsIndex)) {
                     var argumentExpression = argument();
@@ -514,7 +514,7 @@ namespace CSharpLua {
                 break;
               }
               default: {
-                if (int.TryParse(key, out int argumentIndex)) {
+                if (int.TryParse(key, NumberStyles.Integer, CultureInfo.InvariantCulture, out int argumentIndex)) {
                   var argument = arguments?.ElementAtOrDefault(argumentIndex);
                   if (argument != null) {
                     var argumentExpression = argument();
@@ -726,7 +726,7 @@ namespace CSharpLua {
     }
 
     private LuaLiteralExpressionSyntax BuildStringLiteralTokenExpression(SyntaxToken token) {
-      if (token.Text.Length > 0 && (token.Text[0] == '@' || token.Text.StartsWith("\"\"\""))) {
+      if (token.Text.Length > 0 && (token.Text[0] == '@' || token.Text.StartsWith("\"\"\"", StringComparison.Ordinal))) {
         return BuildVerbatimStringExpression(token.ValueText);
       }
 
@@ -759,7 +759,7 @@ namespace CSharpLua {
         text = text[..^2];
       }
 
-      if (text.Length > 0 && (text[0] == '@' || text.StartsWith("\"\"\""))) {
+      if (text.Length > 0 && (text[0] == '@' || text.StartsWith("\"\"\"", StringComparison.Ordinal))) {
         return BuildVerbatimStringExpression(node.Token.ValueText);
       }
 
@@ -1372,7 +1372,7 @@ namespace CSharpLua {
     private LuaInvocationExpressionSyntax BuildObjectCreationInvocation(IMethodSymbol symbol, LuaExpressionSyntax expression) {
       int constructorIndex = GetConstructorIndex(symbol);
       if (constructorIndex > 1) {
-        return new LuaInvocationExpressionSyntax(LuaIdentifierNameSyntax.SystemNew, expression, constructorIndex.ToString());
+        return new LuaInvocationExpressionSyntax(LuaIdentifierNameSyntax.SystemNew, expression, constructorIndex.ToString(CultureInfo.InvariantCulture));
       }
       return new LuaInvocationExpressionSyntax(expression);
     }
@@ -2142,7 +2142,7 @@ namespace CSharpLua {
             return c;
           }
 
-          return new LuaDoubleLiteralExpressionSyntax(Convert.ToDouble(constantValue.Value), constantValue.Value is float or double);
+          return new LuaDoubleLiteralExpressionSyntax(Convert.ToDouble(constantValue.Value, CultureInfo.InvariantCulture), constantValue.Value is float or double);
         }
         return expression.AcceptExpression(this);
       }

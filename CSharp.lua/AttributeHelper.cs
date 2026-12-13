@@ -1,3 +1,4 @@
+using System.Globalization;
 using System;
 
 using CSharpLua.LuaAst;
@@ -20,7 +21,7 @@ namespace CSharpLua {
     }
 
     public static LuaInvocationExpressionSyntax GenerateEnumCastExpression(AttributeData attributeData, LuaExpressionSyntax invocationArgumentExpression) {
-      return new LuaInvocationExpressionSyntax(new LuaIdentifierLiteralExpressionSyntax(attributeData.ConstructorArguments[0].Value.ToString()), invocationArgumentExpression);
+      return new LuaInvocationExpressionSyntax(new LuaIdentifierLiteralExpressionSyntax(Convert.ToString(attributeData.ConstructorArguments[0].Value, CultureInfo.InvariantCulture)), invocationArgumentExpression);
     }
   }
 }

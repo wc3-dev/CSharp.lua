@@ -15,6 +15,7 @@ limitations under the License.
 */
 
 using System;
+using System.Globalization;
 using System.Collections.Generic;
 using System.Collections.Concurrent;
 using System.Collections.Immutable;
@@ -44,7 +45,7 @@ namespace CSharpLua {
       string filePath = CompilationUnit.FilePath;
       string otherFilePath = other.CompilationUnit.FilePath;
 
-      int c = filePath.CompareTo(otherFilePath);
+      int c = string.Compare(filePath, otherFilePath, StringComparison.InvariantCulture);
       if (c != 0) {
         return c;
       }
@@ -122,7 +123,7 @@ namespace CSharpLua {
         var remove = new List<string>();
         path = new FileInfo(path).FullName.TrimEnd(Path.DirectorySeparatorChar);
         static bool ConflictsWith(string folder, string other) {
-          return folder == other || folder.StartsWith(other + Path.DirectorySeparatorChar);
+          return folder == other || folder.StartsWith(other + Path.DirectorySeparatorChar, StringComparison.Ordinal);
         }
         foreach (var other in BaseFolders) {
           if (ConflictsWith(path, other)) {
@@ -152,7 +153,7 @@ namespace CSharpLua {
         }
         path = new FileInfo(path).FullName;
         foreach (var baseFolder in BaseFolders) {
-          if (path.StartsWith(baseFolder + Path.DirectorySeparatorChar)) {
+          if (path.StartsWith(baseFolder + Path.DirectorySeparatorChar, StringComparison.Ordinal)) {
             return baseFolder;
           }
         }
@@ -363,7 +364,7 @@ namespace CSharpLua {
       if (!Setting.IsCommentsDisabled) {
         streamWriter.WriteLine(LuaSyntaxNode.Tokens.ShortComment + LuaCompilationUnitSyntax.GeneratedMarkString);
       }
-      var compilationUnits = Create(true).OrderBy(i => Path.GetFileName(i.FilePath));
+      var compilationUnits = Create(true).OrderBy(i => Path.GetFileName(i.FilePath), StringComparer.InvariantCulture);
       foreach (var luaCompilationUnit in compilationUnits) {
         WriteCompilationUnit(luaCompilationUnit, streamWriter);
       }
@@ -729,7 +730,7 @@ namespace CSharpLua {
 
     private void ExportManifestFile(List<string> moduleFiles, string outFolder) {
       if (moduleFiles.Count > 0) {
-        moduleFiles.Sort();
+        moduleFiles.Sort(StringComparer.InvariantCulture);
         var types = GetExportTypes();
         if (types.Count > 0) {
           var t = new LuaTableExpression();
@@ -769,7 +770,7 @@ namespace CSharpLua {
           var invocation = (LuaInvocationExpressionSyntax)attribute;
           if (invocation.Expression is LuaIdentifierNameSyntax identifierName) {
             string type = identifierName.ValueText;
-            if (type.StartsWith(kAssemblyFields)) {
+            if (type.StartsWith(kAssemblyFields, StringComparison.Ordinal)) {
               int index = kAssemblyFields.Length;
               int count = type.Length - index - "Attribute".Length;
               string field = type.Substring(index, count);
@@ -1291,7 +1292,7 @@ namespace CSharpLua {
 
     private void CheckRefactorNames() {
       HashSet<ISymbol> alreadyRefactorSymbols = new HashSet<ISymbol>(SymbolEqualityComparer.Default);
-      foreach (ISymbol symbol in refactorNames_) {
+      foreach (ISymbol symbol in GetRefactorNamesInOrder()) {
         if (symbol.ContainingType.TypeKind == TypeKind.Interface) {
           RefactorInterfaceSymbol(symbol, alreadyRefactorSymbols);
         } else {
@@ -1307,6 +1308,42 @@ namespace CSharpLua {
       }
 
       CheckRefactorInnerNames();
+    }
+
+    // The symbols are added to refactorNames_ in the order the files are transformed, which with concurrent transforms is the
+    // order the threads happen to reach them, and each takes the first number that is free (getDefault1, getDefault2...), so
+    // the numbers followed that order. They are numbered in an order of their own instead: the base class's first, then the
+    // order of the declarations (the files as they were given, then the position in the file), then by name.
+    private List<ISymbol> GetRefactorNamesInOrder() {
+      var treeIndexes = new Dictionary<SyntaxTree, int>();
+      foreach (var tree in compilation_.SyntaxTrees) {
+        treeIndexes.Add(tree, treeIndexes.Count);
+      }
+
+      int Depth(ISymbol symbol) {
+        int depth = 0;
+        for (var type = symbol.ContainingType?.BaseType; type != null; type = type.BaseType) {
+          ++depth;
+        }
+        return depth;
+      }
+
+      (int Tree, int Position) Position(ISymbol symbol) {
+        var reference = symbol.DeclaringSyntaxReferences.FirstOrDefault();
+        if (reference != null && treeIndexes.TryGetValue(reference.SyntaxTree, out int tree)) {
+          return (tree, reference.Span.Start);
+        }
+        return (int.MaxValue, 0);
+      }
+
+      return refactorNames_
+        .Select(symbol => (symbol, depth: Depth(symbol), position: Position(symbol), name: symbol.ToDisplayString()))
+        .OrderBy(i => i.depth)
+        .ThenBy(i => i.position.Tree)
+        .ThenBy(i => i.position.Position)
+        .ThenBy(i => i.name, StringComparer.Ordinal)
+        .Select(i => i.symbol)
+        .ToList();
     }
 
     private void RefactorCurTypeSymbol(ISymbol symbol, HashSet<ISymbol> alreadyRefactorSymbols) {
@@ -1542,7 +1579,7 @@ namespace CSharpLua {
 
     public bool IsMonoBehaviourSpecialMethod(IMethodSymbol symbol) {
       if (monoBehaviourSpecialMethodNames_ != null && symbol.ContainingType.Is(monoBehaviourTypeSymbol_)) {
-        return monoBehaviourSpecialMethodNames_.Contains(symbol.Name) || symbol.Name.StartsWith("On");
+        return monoBehaviourSpecialMethodNames_.Contains(symbol.Name) || symbol.Name.StartsWith("On", StringComparison.Ordinal);
       }
       return false;
     }
@@ -2107,7 +2144,7 @@ namespace CSharpLua {
           transform?.SubGenericTypeCounter();
           var invocation = new LuaInvocationExpressionSyntax(LuaIdentifierNameSyntax.Array, elementType);
           if (arrayType.Rank > 1) {
-            invocation.AddArgument(arrayType.Rank.ToString());
+            invocation.AddArgument(arrayType.Rank.ToString(CultureInfo.InvariantCulture));
           }
           LuaExpressionSyntax luaExpression = invocation;
           transform?.ImportGenericTypeName(ref luaExpression, arrayType);
@@ -2254,7 +2291,7 @@ namespace CSharpLua {
       }
       if (transform != null) {
         if (transform.IsNoImportTypeName) {
-          if (!name.StartsWith(LuaIdentifierNameSyntax.System.ValueText) && !name.StartsWith(LuaIdentifierNameSyntax.Class.ValueText)) {
+          if (!name.StartsWith(LuaIdentifierNameSyntax.System.ValueText, StringComparison.Ordinal) && !name.StartsWith(LuaIdentifierNameSyntax.Class.ValueText, StringComparison.Ordinal)) {
             name = LuaIdentifierNameSyntax.Global.ValueText + '.' + name;
           }
         } else {

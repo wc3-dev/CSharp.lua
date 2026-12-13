@@ -14,6 +14,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
+using System.Globalization;
 using System;
 using System.Collections;
 using System.Collections.Generic;
@@ -156,11 +157,11 @@ namespace CSharpLua {
           default:
             if (c < ' ' || c == '\x7f') {
               // Three digits, so that a digit after it is not read as part of it.
-              sb.Append('\\').Append(((int)c).ToString("D3"));
+              sb.Append('\\').Append(((int)c).ToString("D3", CultureInfo.InvariantCulture));
             } else if (char.IsHighSurrogate(c) && i + 1 < value.Length && char.IsLowSurrogate(value[i + 1])) {
               sb.Append(c).Append(value[++i]);
             } else if (char.IsSurrogate(c)) {
-              sb.Append("\\u{").Append(((int)c).ToString("X4")).Append('}');
+              sb.Append("\\u{").Append(((int)c).ToString("X4", CultureInfo.InvariantCulture)).Append('}');
             } else {
               sb.Append(c);
             }
@@ -283,7 +284,7 @@ namespace CSharpLua {
 
       foreach (string arg in args) {
         string i = arg.Trim();
-        if (i.StartsWith("-")) {
+        if (i.StartsWith("-", StringComparison.Ordinal)) {
           if (!string.IsNullOrEmpty(key)) {
             cmds.Add(key, values.ToArray());
             key = "";
@@ -316,11 +317,11 @@ namespace CSharpLua {
       const string CurrentDirectorySign1 = "~/";
       const string CurrentDirectorySign2 = "~\\";
 
-      if (path.StartsWith(CurrentDirectorySign1)) {
+      if (path.StartsWith(CurrentDirectorySign1, StringComparison.Ordinal)) {
         return Path.Combine(AppDomain.CurrentDomain.BaseDirectory, path[CurrentDirectorySign1.Length..]);
       }
 
-      if (path.StartsWith(CurrentDirectorySign2)) {
+      if (path.StartsWith(CurrentDirectorySign2, StringComparison.Ordinal)) {
         return Path.Combine(AppDomain.CurrentDomain.BaseDirectory, path[CurrentDirectorySign2.Length..]);
       }
 
@@ -351,7 +352,7 @@ namespace CSharpLua {
     }
 
     public static string TrimEnd(this string s, string v) {
-      if (s.EndsWith(v)) {
+      if (s.EndsWith(v, StringComparison.Ordinal)) {
         return s.Remove(s.Length - v.Length);
       }
       return s;
@@ -1225,7 +1226,7 @@ namespace CSharpLua {
     }
 
     public static bool IsAssemblyAttribute(this INamedTypeSymbol symbol) {
-      return symbol.Name.StartsWith("Assembly") && symbol.ContainingNamespace.IsSystemReflection();
+      return symbol.Name.StartsWith("Assembly", StringComparison.Ordinal) && symbol.ContainingNamespace.IsSystemReflection();
     }
 
     public static bool HasAggressiveInliningAttribute(this ISymbol symbol) {

@@ -36,7 +36,7 @@ namespace CSharpLua {
     internal readonly string[]? enums_;
 
     internal CompilerSettings(string input, string output, string lib, string meta, string? packageIncl, string? packageExcl, string csc, bool isClassic, string? atts, string? enums) {
-      isProject_ = new FileInfo(input).Extension.ToLower() == ".csproj";
+      isProject_ = new FileInfo(input).Extension.ToLowerInvariant() == ".csproj";
       input_ = input;
       output_ = output;
       libs_ = Utility.Split(lib);
