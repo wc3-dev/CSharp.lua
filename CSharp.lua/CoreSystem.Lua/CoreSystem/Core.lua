@@ -136,18 +136,21 @@ local function set(className, cls)
   end
 end
 
+-- A value is kept under leafKey of the node its whole argument list leads to, never under the last argument itself: that
+-- slot of the node before it is where the longer lists that start with the same arguments pass through, so a list and a
+-- longer one (ValueTuple<int, int> and ValueTuple<int, int, string>) would take each other's node for their value.
+local leafKey = {}
+
 local function multiKey(t, f, ...)
-  local n, i, k = select("#", ...), 1
-  while true do
+  local n = select("#", ...)
+  for i = 1, n do
     local arg = select(i, ...)
     if not arg then error(i .. " is nil") end
+    local k
     if f then
       k = f(arg)
     else
       k = arg
-    end
-    if i == n then
-      break
     end
     local tk = t[k]
     if tk == nil then
@@ -155,9 +158,8 @@ local function multiKey(t, f, ...)
       t[k] = tk
     end
     t = tk
-    i = i + 1
   end
-  return t, k
+  return t, leafKey
 end
 
 local function genericName(name, ...)
