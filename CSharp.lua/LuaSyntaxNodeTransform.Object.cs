@@ -15,6 +15,7 @@ limitations under the License.
 */
 
 using System;
+using System.Globalization;
 using System.Collections.Generic;
 using System.Diagnostics.Contracts;
 using System.Linq;
@@ -2128,11 +2129,11 @@ namespace CSharpLua {
       }
 
       if (sliceIndex == -1) {
-        AddCondition(countExpr.EqualsEquals(new LuaIdentifierLiteralExpressionSyntax(patterns.Count.ToString())));
+        AddCondition(countExpr.EqualsEquals(new LuaIdentifierLiteralExpressionSyntax(patterns.Count.ToString(CultureInfo.InvariantCulture))));
       } else {
         int minCount = patterns.Count - 1;
         if (minCount > 0) {
-          AddCondition(countExpr.Binary(">=", new LuaIdentifierLiteralExpressionSyntax(minCount.ToString())));
+          AddCondition(countExpr.Binary(">=", new LuaIdentifierLiteralExpressionSyntax(minCount.ToString(CultureInfo.InvariantCulture))));
         }
       }
 
@@ -2142,7 +2143,7 @@ namespace CSharpLua {
         if (p.IsKind(SyntaxKind.DiscardPattern)) {
           continue;
         }
-        var indexArg = new LuaIdentifierLiteralExpressionSyntax(i.ToString());
+        var indexArg = new LuaIdentifierLiteralExpressionSyntax(i.ToString(CultureInfo.InvariantCulture));
         var elementAccess = new LuaInvocationExpressionSyntax(target.MemberAccess("get", true), indexArg);
         if (p is VarPatternSyntax varPattern) {
           if (!varPattern.Designation.IsKind(SyntaxKind.DiscardDesignation)) {
@@ -2173,7 +2174,7 @@ namespace CSharpLua {
           if (offsetFromEnd == 0) {
             indexArg = countExpr.Binary(LuaSyntaxNode.Tokens.Sub, new LuaIdentifierLiteralExpressionSyntax("1"));
           } else {
-            indexArg = countExpr.Binary(LuaSyntaxNode.Tokens.Sub, new LuaIdentifierLiteralExpressionSyntax((offsetFromEnd + 1).ToString()));
+            indexArg = countExpr.Binary(LuaSyntaxNode.Tokens.Sub, new LuaIdentifierLiteralExpressionSyntax((offsetFromEnd + 1).ToString(CultureInfo.InvariantCulture)));
           }
           var elementAccess = new LuaInvocationExpressionSyntax(target.MemberAccess("get", true), indexArg);
           if (p is VarPatternSyntax varPattern) {
@@ -2199,8 +2200,8 @@ namespace CSharpLua {
           // The core's slice, as source[start..^tailCount] is: a string's text, an array's elements or a List's Slice.
           int start = sliceIndex;
           int tailCount = patterns.Count - 1 - sliceIndex;
-          var end = new LuaIdentifierLiteralExpressionSyntax(tailCount == 0 ? "-0.0" : (-tailCount).ToString());
-          var range = LuaIdentifierNameSyntax.Range.Invocation(new LuaIdentifierLiteralExpressionSyntax(start.ToString()), end);
+          var end = new LuaIdentifierLiteralExpressionSyntax(tailCount == 0 ? "-0.0" : (-tailCount).ToString(CultureInfo.InvariantCulture));
+          var range = LuaIdentifierNameSyntax.Range.Invocation(new LuaIdentifierLiteralExpressionSyntax(start.ToString(CultureInfo.InvariantCulture)), end);
           var sliceInvoke = LuaIdentifierNameSyntax.Range.MemberAccess("slice").Invocation(target, range);
           if (slicePattern.Pattern is VarPatternSyntax varPattern) {
             if (!varPattern.Designation.IsKind(SyntaxKind.DiscardDesignation)) {

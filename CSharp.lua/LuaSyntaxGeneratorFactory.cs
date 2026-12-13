@@ -246,7 +246,7 @@ namespace CSharpLua {
             }
           }
 
-          string path = lib.EndsWith(kDllSuffix) ? lib : lib + kDllSuffix;
+          string path = lib.EndsWith(kDllSuffix, StringComparison.Ordinal) ? lib : lib + kDllSuffix;
           if (File.Exists(path)) {
             if (isLuaModule) {
               luaModuleLibs.Add(Path.GetFileNameWithoutExtension(path));
@@ -263,7 +263,7 @@ namespace CSharpLua {
 
     private static bool IsCompileDebug(string[] cscArguments) {
       foreach (var arg in cscArguments) {
-        if (arg.StartsWith("-debug")) {
+        if (arg.StartsWith("-debug", StringComparison.Ordinal)) {
           return true;
         }
       }

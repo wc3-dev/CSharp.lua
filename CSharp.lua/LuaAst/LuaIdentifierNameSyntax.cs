@@ -22,7 +22,7 @@ namespace CSharpLua.LuaAst {
 
     public static readonly LuaIdentifierNameSyntax Empty = "";
     public static readonly LuaIdentifierNameSyntax Placeholder = "_";
-    public static readonly LuaIdentifierNameSyntax One = 1.ToString();
+    public static readonly LuaIdentifierNameSyntax One = 1.ToString(global::System.Globalization.CultureInfo.InvariantCulture);
     public static readonly LuaIdentifierNameSyntax System = "System";
     public static readonly LuaIdentifierNameSyntax Namespace = "namespace";
     public static readonly LuaIdentifierNameSyntax Class = "class";

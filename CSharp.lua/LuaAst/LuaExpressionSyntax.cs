@@ -171,7 +171,7 @@ namespace CSharpLua.LuaAst {
         case LuaStringLiteralExpressionSyntax or LuaVerbatimStringLiteralExpressionSyntax:
           return false;
         case LuaLiteralExpressionSyntax literal:
-          return literal.Text.StartsWith(Tokens.Sub);
+          return literal.Text.StartsWith(Tokens.Sub, StringComparison.Ordinal);
         case LuaBinaryExpressionSyntax binary:
           return IsWrittenWithMinusFirst(binary.Left);
         default:

@@ -3523,7 +3523,7 @@ namespace CSharpLua {
       }
 
       public LuaExpressionSyntax Build(LuaSyntaxNodeTransform transform) {
-        return IsTypeParameter ? TypeParameterIndex.ToString() : transform.GetTypeName(Symbol);
+        return IsTypeParameter ? TypeParameterIndex.ToString(CultureInfo.InvariantCulture) : transform.GetTypeName(Symbol);
       }
 
       public static void Swap(List<GenericPlaceholder> placeholders, int x, int y) {
@@ -3672,7 +3672,7 @@ namespace CSharpLua {
               }
             }
 
-            var invocation = new LuaInvocationExpressionSyntax(LuaIdentifierNameSyntax.DelegateBind, nameExpression, symbol.Parameters.Length.ToString());
+            var invocation = new LuaInvocationExpressionSyntax(LuaIdentifierNameSyntax.DelegateBind, nameExpression, symbol.Parameters.Length.ToString(CultureInfo.InvariantCulture));
             invocation.AddArguments(placeholders.Select(i => i.Build(this)));
             nameExpression = invocation;
           }
@@ -4167,7 +4167,7 @@ namespace CSharpLua {
           bool hasTransform = false;
           string value = node.Token.Text;
           value = value.Replace("_", "");
-          if (value.StartsWith("0b") || value.StartsWith("0B")) {
+          if (value.StartsWith("0b", StringComparison.Ordinal) || value.StartsWith("0B", StringComparison.Ordinal)) {
             value = node.Token.ValueText;
             hasTransform = true;
           } else {
@@ -4179,7 +4179,7 @@ namespace CSharpLua {
               case 'F':
               case 'd':
               case 'D': {
-                if (!value.StartsWith("0x") && !value.StartsWith("0X")) {
+                if (!value.StartsWith("0x", StringComparison.Ordinal) && !value.StartsWith("0X", StringComparison.Ordinal)) {
                   if (IsExtremelyZero(node, value)) {
                     value = LuaNumberLiteralExpressionSyntax.ZeroFloat.Text;
                     hasTransform = true;
