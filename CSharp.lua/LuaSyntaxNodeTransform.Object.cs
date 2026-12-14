@@ -1243,7 +1243,9 @@ namespace CSharpLua {
       }
       var nameExpression = node.Name.AcceptExpression(this);
       var target = conditionalTemps_.Peek();
-      if (generator_.IsInlineSymbol(symbol)) {
+      // Only a property is inlined by visiting its name (as in VisitMemberAccessExpression); a method is inlined by its call,
+      // so whether another file inlined it first must not decide how the receiver is written.
+      if (symbol.Kind == SymbolKind.Property && generator_.IsInlineSymbol(symbol)) {
         return nameExpression;
       }
 
