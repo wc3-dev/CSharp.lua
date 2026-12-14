@@ -86,7 +86,15 @@ end
       var folder = Path.Combine(Path.GetTempPath(), "syntax-case-" + Guid.NewGuid().ToString("N"));
       Directory.CreateDirectory(folder);
       try {
-        File.WriteAllText(Path.Combine(folder, "Case.cs"), code);
+        var files = code.Split(SameAsNet.FileSeparator);
+        if (files.Length == 1) {
+          File.WriteAllText(Path.Combine(folder, "Case.cs"), code);
+        } else {
+          // Written in the order of their names, so Case1.cs first.
+          for (var i = 0; i < files.Length; i++) {
+            File.WriteAllText(Path.Combine(folder, "Case" + (i + 1) + ".cs"), files[i]);
+          }
+        }
         var compiler = new Compiler(folder, folder, string.Empty, null, null, "*", string.Empty, false, null, string.Empty) {
           IsExportMetadata = false,
           IsModule = false,
