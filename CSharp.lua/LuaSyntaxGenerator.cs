@@ -2600,7 +2600,10 @@ namespace CSharpLua {
     }
 
     public bool IsAbsoluteFromCode(ITypeSymbol symbol) {
-      if (IsFromCode(symbol)) {
+      // A class marked Ignore is written by someone else, which may define it only once the script has loaded (a map's
+      // build does, in System.init), so a generic type over it is made after the types are defined, as one over a class of
+      // the code is.
+      if (IsFromCode(symbol) || !symbol.DeclaringSyntaxReferences.IsEmpty) {
         return true;
       }
 
