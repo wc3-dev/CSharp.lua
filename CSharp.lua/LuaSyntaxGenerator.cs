@@ -180,8 +180,10 @@ namespace CSharpLua {
     public CSharpCommandLineArguments CommandLineArguments { get; }
     public SettingInfo Setting { get; set; }
     private bool IsConcurrent => !Setting.IsNoConcurrent;
+    // First come, but with IsNotConstantForEnum off it is read only after every file is transformed (CheckExportEnums, GetExportTypes), as a union, so the order of the files cannot change it.
     private readonly ConcurrentHashSet<string> exportEnums_ = new();
     private readonly ConcurrentHashSet<ITypeSymbol> ignoreExportTypes_ = new(SymbolEqualityComparer.Default);
+    // A private member is reached from another file only through a partial type, whose parts are transformed one after the other in the order of their file paths (CheckPartialTypes), so the order of the files cannot change it.
     private readonly ConcurrentHashSet<ISymbol> forcePublicSymbols_ = new(SymbolEqualityComparer.Default);
     private readonly ConcurrentList<LuaEnumDeclarationSyntax> enumDeclarations_ = new();
     private readonly ConcurrentDictionary<INamedTypeSymbol, ConcurrentList<PartialTypeDeclaration>> partialTypes_ = new(SymbolEqualityComparer.Default);
@@ -1676,6 +1678,7 @@ namespace CSharpLua {
     private readonly ConcurrentDictionary<ISymbol, bool> isMoreThanLocalVariables_ = new(SymbolEqualityComparer.Default);
     private readonly ConcurrentDictionary<INamedTypeSymbol, HashSet<ISymbol>> isMoreThanUpValueStaticFields_ = new(SymbolEqualityComparer.Default);
     private readonly ConcurrentDictionary<ISymbol, LuaSymbolNameSyntax> propertyOrEventInnerFieldNames_ = new(SymbolEqualityComparer.Default);
+    // Read only for a property, right after the visit of its name that inlines it wherever it is read, so the order of the files cannot change what is written.
     private readonly ConcurrentHashSet<ISymbol> inlineSymbols_ = new(SymbolEqualityComparer.Default);
 
     private sealed class PretreatmentChecker : CSharpSyntaxWalker {
