@@ -31,8 +31,10 @@ namespace CSharpLua.SyntaxTests {
       var references = platform
         .Where(path => Path.GetFileName(path).StartsWith("System.") || Path.GetFileName(path) is "mscorlib.dll" or "netstandard.dll")
         .Select(path => MetadataReference.CreateFromFile(path));
-      var tree = CSharpSyntaxTree.ParseText(code, new CSharpParseOptions(LanguageVersion.CSharp13));
-      var compilation = CSharpCompilation.Create("Case" + Guid.NewGuid().ToString("N"), new[] { tree }, references,
+      var trees = code.Split(SameAsNet.FileSeparator)
+        .Select(file => CSharpSyntaxTree.ParseText(file, new CSharpParseOptions(LanguageVersion.CSharp13)))
+        .ToArray();
+      var compilation = CSharpCompilation.Create("Case" + Guid.NewGuid().ToString("N"), trees, references,
         new CSharpCompilationOptions(OutputKind.ConsoleApplication, allowUnsafe: true));
       using var assembly = new MemoryStream();
       var emitted = compilation.Emit(assembly);
