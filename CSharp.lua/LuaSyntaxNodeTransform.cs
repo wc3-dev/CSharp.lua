@@ -640,6 +640,36 @@ namespace CSharpLua {
       return typeSymbol;
     }
 
+    // A private member of a generic partial type that a type nested in it names is read through the type, so it must be public
+    // when its declaring part is written: that part may be written before the one holding the nested type, whose use would
+    // otherwise mark it too late. The names are those the transform marks when it meets them (a nested type of a generic
+    // one is not inside its closure: IsContainsInternalSymbol).
+    private void ForcePublicMembersNamedByNestedTypesOfAnyPart(INamedTypeSymbol typeSymbol, IEnumerable<PartialTypeDeclaration> parts) {
+      bool isGeneric = false;
+      for (var type = typeSymbol; type != null && !isGeneric; type = type.ContainingType) {
+        isGeneric = type.IsGenericType;
+      }
+      if (!isGeneric) {
+        return;
+      }
+      foreach (var part in parts) {
+        var semanticModel = generator_.GetSemanticModel(part.Node.SyntaxTree);
+        foreach (var name in part.Node.DescendantNodes().OfType<IdentifierNameSyntax>()) {
+          var symbol = semanticModel.GetSymbolInfo(name).Symbol;
+          if (symbol == null || !symbol.IsPrivate() || symbol.Kind is not (SymbolKind.Field or SymbolKind.Property or SymbolKind.Event or SymbolKind.Method)) {
+            continue;
+          }
+          if (symbol is IFieldSymbol { IsConst: true } || !symbol.ContainingType.OriginalDefinition.EQ(typeSymbol.OriginalDefinition)) {
+            continue;
+          }
+          var enclosing = name.Ancestors().OfType<BaseTypeDeclarationSyntax>().FirstOrDefault();
+          if (enclosing != null && enclosing != part.Node && semanticModel.GetDeclaredSymbol(enclosing) is INamedTypeSymbol enclosingSymbol && !enclosingSymbol.IsContainsInternalSymbol(symbol)) {
+            generator_.AddForcePublicSymbol(symbol);
+          }
+        }
+      }
+    }
+
     internal void AcceptPartialType(PartialTypeDeclaration major, IEnumerable<PartialTypeDeclaration> typeDeclarations) {
       compilationUnits_.Push(major.CompilationUnit);
       typeDeclarations_.Push(new TypeDeclarationInfo(major.Symbol, major.TypeDeclaration));
@@ -681,6 +711,7 @@ namespace CSharpLua {
         BuildBaseTypes(major.Symbol, major.TypeDeclaration, baseTypes, true);
       }
 
+      ForcePublicMembersNamedByNestedTypesOfAnyPart(major.Symbol, typeDeclarations);
       foreach (var typeDeclaration in typeDeclarations) {
         semanticModel_ = generator_.GetSemanticModel(typeDeclaration.Node.SyntaxTree);
         BuildTypeMembers(major.TypeDeclaration, typeDeclaration.Node);
