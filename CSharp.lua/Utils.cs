@@ -1295,20 +1295,20 @@ namespace CSharpLua {
       return false;
     }
 
+    // A partial method with no implementing part: C# removes the calls to it, and does not run their arguments.
     public static bool IsEmptyPartialMethod(this IMethodSymbol symbol) {
-      if (symbol.ReturnsVoid && symbol.IsPrivate()) {
-        var p = symbol.GetType().GetProperty("DeclarationModifiers", BindingFlags.NonPublic | BindingFlags.Instance);
-        if (p != null) {
-          var declarationModifiers = p.GetValue(symbol);
-          if (declarationModifiers.ToString().Contains("Partial")) {
-            return symbol.PartialImplementationPart == null || symbol.PartialDefinitionPart != null;
-          }
-        }
+      if (!symbol.ReturnsVoid) {
+        return false;
       }
 
-      return false;
-    }
+      var definition = symbol.PartialDefinitionPart ?? symbol;
+      if (definition.PartialImplementationPart != null) {
+        return false;
+      }
 
+      return definition.DeclaringSyntaxReferences.Any(i => i.GetSyntax() is MethodDeclarationSyntax method
+        && method.Modifiers.Any(SyntaxKind.PartialKeyword) && method.Body == null && method.ExpressionBody == null);
+    }
     public static bool IsInterfaceDefaultMethod(this IMethodSymbol symbol) {
       return symbol.ContainingType.TypeKind == TypeKind.Interface && !symbol.IsStatic && !symbol.IsAbstract;
     }
