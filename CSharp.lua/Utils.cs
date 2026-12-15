@@ -1309,6 +1309,7 @@ namespace CSharpLua {
       return definition.DeclaringSyntaxReferences.Any(i => i.GetSyntax() is MethodDeclarationSyntax method
         && method.Modifiers.Any(SyntaxKind.PartialKeyword) && method.Body == null && method.ExpressionBody == null);
     }
+
     public static bool IsInterfaceDefaultMethod(this IMethodSymbol symbol) {
       return symbol.ContainingType.TypeKind == TypeKind.Interface && !symbol.IsStatic && !symbol.IsAbstract;
     }
