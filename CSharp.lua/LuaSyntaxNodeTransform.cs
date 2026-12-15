@@ -3475,6 +3475,28 @@ namespace CSharpLua {
       return IsPropertyField(propertySymbol) || (IsInternalNode(node) && !propertySymbol.IsOverridable() && generator_.IsAutoProperty(propertySymbol));
     }
 
+    // Whether the name is written in the code of the type that has the property: a get-only auto-property is written only
+    // there (in a constructor or an initializer), and C# writes its backing field.
+    private static bool IsNameWritten(IdentifierNameSyntax node) {
+      ExpressionSyntax target = node;
+      if (node.Parent is MemberAccessExpressionSyntax memberAccess && memberAccess.Name == node && memberAccess.Expression.IsKind(SyntaxKind.ThisExpression)) {
+        target = memberAccess;
+      }
+      switch (target.Parent) {
+        case AssignmentExpressionSyntax assignment:
+          return assignment.Left == target;
+        case PrefixUnaryExpressionSyntax prefix:
+          return prefix.Kind() is SyntaxKind.PreIncrementExpression or SyntaxKind.PreDecrementExpression;
+        case PostfixUnaryExpressionSyntax postfix:
+          return postfix.Kind() is SyntaxKind.PostIncrementExpression or SyntaxKind.PostDecrementExpression;
+        case ArgumentSyntax { Parent: TupleExpressionSyntax tuple }:
+          // (A, B) = (1, 2)
+          return tuple.Parent is AssignmentExpressionSyntax deconstruction && deconstruction.Left == tuple;
+        default:
+          return false;
+      }
+    }
+
     private LuaExpressionSyntax VisitPropertyOrEventIdentifierName(IdentifierNameSyntax node, ISymbol symbol, bool isProperty, out bool isField) {
       bool isReadOnly;
       if (isProperty) {
@@ -3484,6 +3506,14 @@ namespace CSharpLua {
         if (IsPropertyTemplate(propertySymbol)) {
           var (get, set) = generator_.GetPropertyTemplateFromAttribute(symbol);
           return new LuaPropertyTemplateExpressionSyntax(get, set);
+        }
+
+        // A get-only auto-property that can be overridden is an accessor over an inner field and has no setter, as the one
+        // that overrides an abstract property has: its constructor sets the inner field, as C# sets the backing field.
+        if (!isField && propertySymbol.SetMethod == null && !propertySymbol.IsStatic && propertySymbol.IsOverridable()
+          && IsInternalNode(node) && IsNameWritten(node) && generator_.IsAutoProperty(propertySymbol)) {
+          isField = true;
+          return LuaIdentifierNameSyntax.This.MemberAccess(generator_.GetInnerName(propertySymbol));
         }
       } else {
         var eventSymbol = (IEventSymbol)symbol;
