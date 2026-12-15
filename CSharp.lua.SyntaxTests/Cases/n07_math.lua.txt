@@ -22,7 +22,7 @@
 # T11
 1 1200 8 10
 # T12
-nan -inf nan 1
+NaN -Infinity NaN 1
 # T13
 3 3 -1 0 2
 # T14

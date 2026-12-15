@@ -7,7 +7,7 @@ True True True True True
 # T4
 True
 # T5
-nan 0 True
+NaN 0 True
 # T6
 True True True False True
 # T7

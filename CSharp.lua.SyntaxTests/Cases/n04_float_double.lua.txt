@@ -9,7 +9,7 @@ False
 # T4
 3.4028235e+038 -3.4028235e+038 1e-045 1.7976931348623e+308 4.9406564584125e-324
 # T5
-nan inf -inf nan inf -inf
+NaN Infinity -Infinity NaN Infinity -Infinity
 # T6
 False True True False True
 # T7
@@ -33,7 +33,7 @@ True
 # T15
 3 3 3 True
 # T16
-0.1 0.10000000149012 inf 16777216
+0.1 0.10000000149012 Infinity 16777216
 # T17
 3 3 3 7.5
 # T18
