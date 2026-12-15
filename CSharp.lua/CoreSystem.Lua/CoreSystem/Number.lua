@@ -49,9 +49,20 @@ local sfind = string.find
 local sgsub = string.gsub
 local tconcat = table.concat
 
+-- NaN and the infinities, which no format changes, as .NET writes them (Lua writes nan, -nan, inf and -inf).
+local function notFinite(x)
+  if x ~= x then
+    return "NaN"
+  elseif x == math.huge then
+    return "Infinity"
+  elseif x == -math.huge then
+    return "-Infinity"
+  end
+end
+
 -- C# writes a whole float as 4, Lua as 4.0.
 local function numberToString(this)
-  local s = tostring(this)
+  local s = notFinite(this) or tostring(this)
   if s:find("^-?%d+%.0$") then
     s = s:sub(1, -3)
   end
@@ -155,7 +166,7 @@ local function fixed(x, decimals)
     return int == "" and "0" or int, srep("0", decimals)
   end
   local shown = decimals > 99 and 99 or decimals
-  local int, frac = sformat("%." .. shown .. "f", x < 0 and -x or x):match("^(%d+)%.?(%d*)$")
+  local int, frac = sformat("%." .. shown .. "f", isNegative(x) and -x or x):match("^(%d+)%.?(%d*)$")
   return int, frac .. srep("0", decimals - shown)
 end
 
@@ -441,6 +452,10 @@ end
 
 local function toStringWithFormat(this, format)
   if #format ~= 0 then
+    local text = notFinite(this)
+    if text then
+      return text
+    end
     local letter, precision = format:match("^([A-Za-z])(%d*)$")
     if letter then
       return standardFormat(this, letter, tonumber(precision))
