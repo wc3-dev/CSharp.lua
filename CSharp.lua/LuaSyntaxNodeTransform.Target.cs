@@ -110,8 +110,9 @@ namespace CSharpLua {
         case ILocalSymbol or IParameterSymbol or IFieldSymbol or ITypeSymbol or INamespaceSymbol:
           return true;
         case IPropertySymbol property:
-          // An auto-property reads its field.
-          return property.DeclaringSyntaxReferences.Length > 0 && property.DeclaringSyntaxReferences.All(i => i.GetSyntax() is PropertyDeclarationSyntax { AccessorList: { } accessors, ExpressionBody: null } && accessors.Accessors.All(a => a.Body == null && a.ExpressionBody == null));
+          // An auto-property that nothing can override reads its field, as the generator reads it.
+          return !property.IsOverridable() && !property.IsAbstract && !property.IsExtern && property.ContainingType.TypeKind != TypeKind.Interface
+            && generator_.IsAutoProperty(property);
         default:
           return false;
       }
@@ -125,9 +126,15 @@ namespace CSharpLua {
         _ => false,
       };
     }
+
     // A name that no call can change from behind: this, a parameter or local that is not named by a later part.
     private static bool IsFixedName(LuaExpressionSyntax expression) {
       return expression is LuaIdentifierNameSyntax and not LuaPropertyOrEventIdentifierNameSyntax || expression is LuaLiteralExpressionSyntax;
+    }
+
+    // A lambda, an anonymous method or a local function in an expression runs when it is called, not with the expression.
+    private static bool RunsWithTheExpression(SyntaxNode node) {
+      return node is not (AnonymousFunctionExpressionSyntax or LocalFunctionStatementSyntax);
     }
 
     // Whether the right side of a compound assignment changes a variable that the receiver or an index of the left side reads:
@@ -138,7 +145,7 @@ namespace CSharpLua {
       }
 
       HashSet<ISymbol> written = null;
-      foreach (var node in rightNode.DescendantNodesAndSelf()) {
+      foreach (var node in rightNode.DescendantNodesAndSelf(RunsWithTheExpression)) {
         ExpressionSyntax target = node switch {
           AssignmentExpressionSyntax assignment when assignment.Parent is not InitializerExpressionSyntax => assignment.Left,
           PrefixUnaryExpressionSyntax prefix when prefix.Kind() is SyntaxKind.PreIncrementExpression or SyntaxKind.PreDecrementExpression => prefix.Operand,
@@ -261,11 +268,12 @@ namespace CSharpLua {
       }
       return target;
     }
+
     // A compound assignment reads its target before it runs the right side. When the right side changes something and puts
     // statements before the assignment (d[k] += d[k]++), the value is read into a local ahead of them. The local's name is
     // taken before the right side is visited, as what that puts in locals gives its names back as it goes.
     private (LuaIdentifierNameSyntax Temp, int Index)? BeginReadBeforeRight(LuaExpressionSyntax target, ExpressionSyntax rightNode) {
-      if (target is not (LuaPropertyAdapterExpressionSyntax { IsProperty: true } or LuaMemberAccessExpressionSyntax or LuaTableIndexAccessExpressionSyntax) || !HasWrite(rightNode)) {
+      if (target is not (LuaPropertyAdapterExpressionSyntax { IsProperty: true } or LuaMemberAccessExpressionSyntax or LuaTableIndexAccessExpressionSyntax or LuaIdentifierNameSyntax and not LuaPropertyOrEventIdentifierNameSyntax) || !HasWrite(rightNode)) {
         return null;
       }
 
@@ -293,14 +301,17 @@ namespace CSharpLua {
 
     // Whether the expression changes a variable, a field or an element, not counting what an object initializer sets in a new object.
     private static bool HasWrite(ExpressionSyntax node) {
-      return node.DescendantNodesAndSelf().Any(i => i switch {
+      return node.DescendantNodesAndSelf(RunsWithTheExpression).Any(i => i switch {
         AssignmentExpressionSyntax assignment => assignment.Parent is not InitializerExpressionSyntax,
         PrefixUnaryExpressionSyntax prefix => prefix.Kind() is SyntaxKind.PreIncrementExpression or SyntaxKind.PreDecrementExpression,
         PostfixUnaryExpressionSyntax postfix => postfix.Kind() is SyntaxKind.PostIncrementExpression or SyntaxKind.PostDecrementExpression,
-        ArgumentSyntax argument => argument.RefKindKeyword.IsKind(SyntaxKind.RefKeyword) || argument.RefKindKeyword.IsKind(SyntaxKind.OutKeyword),
+        // out _ and out var x write nothing that was there.
+        ArgumentSyntax argument => argument.RefKindKeyword.IsKind(SyntaxKind.RefKeyword)
+          || argument.RefKindKeyword.IsKind(SyntaxKind.OutKeyword) && argument.Expression is not DeclarationExpressionSyntax and not IdentifierNameSyntax { Identifier.ValueText: "_" },
         _ => false,
       });
     }
+
     private bool IsTargetTemp(LuaExpressionSyntax expression) {
       return expression is LuaIdentifierNameSyntax identifier && targetTemps_.Contains(identifier);
     }

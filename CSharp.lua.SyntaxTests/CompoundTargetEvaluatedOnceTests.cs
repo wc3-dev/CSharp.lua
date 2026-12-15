@@ -42,6 +42,7 @@ class H {
   public static Dictionary<int, int> Seed() { return new Dictionary<int, int> { [0] = 0, [1] = 0, [2] = 0, [3] = 0 }; }
   public static int Key() { Console.WriteLine(""Key""); return 1; }
   public static int At(string name) { Console.WriteLine(""At "" + name); return 1; }
+  public static int Take(out int v) { v = 100; return 1; }
   public static int Right() { Console.WriteLine(""Right""); return 10; }
   public static Box Get() { Console.WriteLine(""Get""); return Shared; }
   public static void Show(Dictionary<int, int> d) { Console.WriteLine(""d=["" + string.Join("","", d.OrderBy(p => p.Key).Select(p => p.Key + "":"" + p.Value)) + ""]""); }
@@ -516,6 +517,44 @@ class Priv {
   }
 }
 " + Members);
+    }
+    [TestMethod]
+    public void TestPropertyThatMayComputeIsNotRepeated() {
+      SameAsNet.Prints(@"
+var counts = H.Seed();
+ISource source = new Drawing();
+counts[source.Next]++;
+counts[source.Next] += 2;
+var o = new Over();
+counts[o.Value]++;
+Base b = new Over();
+counts[b.Value] += 5;
+H.Show(counts);", @"
+interface ISource { int Next { get; } }
+class Drawing : ISource {
+  int n;
+  public int Next { get { n++; Console.WriteLine(""draw "" + n); return n; } }
+}
+class Base { public virtual int Value { get; } = 1; }
+class Over : Base { public override int Value { get { Console.WriteLine(""over""); return 2; } } }
+" + Members);
+    }
+
+    [TestMethod]
+    public void TestLocalWrittenByTheRightSide() {
+      SameAsNet.Prints(@"
+int x = 1;
+x += H.Take(out x);
+Console.WriteLine(x);
+int y = 10;
+y += (y = 5) + H.Take(out int _);
+Console.WriteLine(y);
+int z = 3;
+z -= z++ + H.Take(out z);
+Console.WriteLine(z);
+H.Shared.N = 4;
+H.Shared.N += (H.Shared.N = 6) + H.Take(out int _);
+Console.WriteLine(H.Shared.N);", Members);
     }
     [TestMethod]
     public void TestOrdinaryTargetsStayAsTheyAre() {
