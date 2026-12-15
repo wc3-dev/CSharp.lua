@@ -1105,7 +1105,7 @@ namespace CSharpLua {
           if (IsLuaClassic && value != null && !isImmutable && isStatic && (isPrivate || isReadOnly)) {
             isMoreThanUpValueStaticInit = IsMoreThanUpValueStaticInitField(variableSymbol);
           }
-          AddField(fieldName, typeSymbol, value, isImmutable, isStatic, isPrivate, isReadOnly, isMoreThanLocalVariables, isMoreThanUpValueStaticInit);
+          AddField(fieldName, typeSymbol, value, isImmutable && generator_.IsTextKeptOnClassTable(variableSymbol, typeSymbol, isStatic), isStatic, isPrivate, isReadOnly, isMoreThanLocalVariables, isMoreThanUpValueStaticInit);
           if (IsCurTypeSerializable || attributes.Count > 0 || generator_.HasMetadataAttribute(variableSymbol)) {
             if (variableSymbol.Kind == SymbolKind.Field) {
               AddFieldMetaData((IFieldSymbol)variableSymbol, fieldName, attributes);
@@ -1251,7 +1251,7 @@ namespace CSharpLua {
           if (hasFieldKeyword) {
             var innerName = generator_.GetInnerName(symbol);
             var valueExpression = GetFieldValueExpression(symbol.Type, node.Initializer?.Value, out bool valueIsLiteral, out var statements);
-            CurType.AddField(innerName, valueExpression, symbol.Type.IsImmutable() && valueIsLiteral, symbol.IsStatic, isPrivate, false, statements, false, false);
+            CurType.AddField(innerName, valueExpression, symbol.Type.IsImmutable() && valueIsLiteral && generator_.IsTextKeptOnClassTable(symbol, symbol.Type, symbol.IsStatic), symbol.IsStatic, isPrivate, false, statements, false, false);
           }
           foreach (var accessor in node.AccessorList.Accessors) {
             if (accessor.Body != null || accessor.ExpressionBody != null) {
@@ -1322,7 +1322,7 @@ namespace CSharpLua {
 
         if (!hasGet && !hasSet) {
           ITypeSymbol typeSymbol = symbol.Type;
-          bool isImmutable = typeSymbol.IsImmutable();
+          bool isImmutable = typeSymbol.IsImmutable() && generator_.IsTextKeptOnClassTable(symbol, typeSymbol, isStatic);
           bool isField = IsPropertyField(semanticModel_.GetDeclaredSymbol(node));
           if (isField) {
             bool isReadOnly = IsReadOnlyProperty(node);
