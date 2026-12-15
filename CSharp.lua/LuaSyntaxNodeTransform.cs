@@ -1817,7 +1817,8 @@ namespace CSharpLua {
       return LuaStatementSyntax.Empty;
     }
 
-    private LuaExpressionSyntax BuildCommonAssignmentExpression(LuaExpressionSyntax left, LuaExpressionSyntax right, string operatorToken, ExpressionSyntax rightNode, ExpressionSyntax parent) {
+    /// <param name="read">The value of the target where it was read before the right side ran, or null to read it in the expression.</param>
+    private LuaExpressionSyntax BuildCommonAssignmentExpression(LuaExpressionSyntax left, LuaExpressionSyntax right, string operatorToken, ExpressionSyntax rightNode, ExpressionSyntax parent, LuaExpressionSyntax read = null) {
       bool isPreventDebugConcatenation = IsPreventDebug && operatorToken == LuaSyntaxNode.Tokens.Concatenation;
       bool isRightParenthesized = rightNode is BinaryExpressionSyntax || rightNode.IsKind(SyntaxKind.ConditionalExpression);
       if (isRightParenthesized && right is not LuaParenthesizedExpressionSyntax) {
@@ -1829,7 +1830,7 @@ namespace CSharpLua {
       } else if (left is LuaPropertyAdapterExpressionSyntax propertyAdapter) {
         LuaExpressionSyntax expression = null;
         var getter = propertyAdapter.GetCloneOfGet();
-        LuaExpressionSyntax leftExpression = getter;
+        LuaExpressionSyntax leftExpression = read ?? getter;
         if (isPreventDebugConcatenation) {
           leftExpression = new LuaInvocationExpressionSyntax(LuaIdentifierNameSyntax.SystemToString, leftExpression);
         }
@@ -1841,7 +1842,7 @@ namespace CSharpLua {
         return propertyAdapter;
       } else {
         LuaExpressionSyntax expression = null;
-        LuaExpressionSyntax leftExpression = left;
+        LuaExpressionSyntax leftExpression = read ?? left;
         if (isPreventDebugConcatenation) {
           leftExpression = new LuaInvocationExpressionSyntax(LuaIdentifierNameSyntax.SystemToString, leftExpression);
         }
@@ -1854,9 +1855,11 @@ namespace CSharpLua {
     }
 
     private LuaExpressionSyntax BuildCommonAssignmentExpression(ExpressionSyntax leftNode, ExpressionSyntax rightNode, string operatorToken, ExpressionSyntax parent) {
-      var left = VisitExpression(leftNode);
+      var left = VisitTarget(leftNode, rightNode);
+      var pending = BeginReadBeforeRight(left, rightNode);
+      int count = CurBlock.Statements.Count;
       var right = VisitExpression(rightNode);
-      return BuildCommonAssignmentExpression(left, right, operatorToken, rightNode, parent);
+      return BuildCommonAssignmentExpression(left, right, operatorToken, rightNode, parent, EndReadBeforeRight(pending, left, count));
     }
 
     private LuaExpressionSyntax BuildDelegateBinaryExpression(LuaExpressionSyntax left, LuaExpressionSyntax right, bool isPlus) {
@@ -1907,7 +1910,7 @@ namespace CSharpLua {
     }
 
     private LuaExpressionSyntax BuildBinaryInvokeAssignmentExpression(ExpressionSyntax leftNode, ExpressionSyntax rightNode, LuaExpressionSyntax methodName) {
-      var left = leftNode.AcceptExpression(this);
+      var left = VisitTarget(leftNode, rightNode, false);
       var right = rightNode.AcceptExpression(this);
       return BuildBinaryInvokeAssignmentExpression(left, right, methodName);
     }
@@ -2026,7 +2029,7 @@ namespace CSharpLua {
 
     // The same for <<=.
     private LuaExpressionSyntax BuildIntLeftShiftAssignmentExpression(ExpressionSyntax leftNode, ExpressionSyntax rightNode) {
-      var left = leftNode.AcceptExpression(this);
+      var left = VisitTarget(leftNode, rightNode, false);
       var right = rightNode.AcceptExpression(this);
       if (IsNullableType(leftNode, rightNode, out bool isLeftNullable, out bool isRightNullable)) {
         return BuildNumberNullableAssignment(left, right, LuaSyntaxNode.Tokens.ShiftLeft, isLeftNullable, isRightNullable, null, count => BuildShiftCount(rightNode, count));
@@ -2046,7 +2049,7 @@ namespace CSharpLua {
 
     private bool IsNullableAssignmentExpression(ExpressionSyntax left, ExpressionSyntax right, string operatorToken, out LuaExpressionSyntax result, LuaIdentifierNameSyntax method = null) {
       if (IsNullableType(left, right, out bool isLeftNullable, out bool isRightNullable)) {
-        var leftExpression = left.AcceptExpression(this);
+        var leftExpression = VisitTarget(left, right, false);
         var rightExpression = right.AcceptExpression(this);
         result = BuildNumberNullableAssignment(leftExpression, rightExpression, operatorToken, isLeftNullable, isRightNullable, method);
         return true;
@@ -2073,14 +2076,14 @@ namespace CSharpLua {
             case SyntaxKind.AddAssignmentExpression:
             case SyntaxKind.SubtractAssignmentExpression: {
               if (containingType.IsStringType()) {
-                var left = leftNode.AcceptExpression(this);
+                var left = VisitTarget(leftNode, rightNode, false);
                 var right = WrapStringConcatExpression(rightNode);
                 return BuildCommonAssignmentExpression(left, right, LuaSyntaxNode.Tokens.Concatenation, rightNode, null);
               }
 
               bool isPlus = kind == SyntaxKind.AddAssignmentExpression;
               if (containingType.IsDelegateType() || symbol.MethodKind is MethodKind.EventAdd or MethodKind.EventRemove) {
-                var left = leftNode.AcceptExpression(this);
+                var left = VisitTarget(leftNode, rightNode, false);
                 var right = rightNode.AcceptExpression(this);
                 return BuildDelegateAssignmentExpression(left, right, isPlus);
               }
@@ -2183,7 +2186,10 @@ namespace CSharpLua {
       LuaExpressionSyntax resultExpression = null;
       switch (kind) {
         case SyntaxKind.SimpleAssignmentExpression: {
-          var left = leftNode.AcceptExpression(this);
+          // A target read again as the value, or one the right side changes a variable of, is taken once, before the right side.
+          var left = IsInlineAssignment(node) || stableTargets_.ContainsKey(leftNode) || IsTargetWrittenByRight(leftNode, rightNode)
+            ? VisitTarget(leftNode, rightNode, false)
+            : leftNode.AcceptExpression(this);
           var right = VisitExpression(rightNode);
           if (left is LuaPropertyTemplateExpressionSyntax propertyTemplate) {
               var arguments = propertyTemplate.GetArguments(right);
@@ -2225,7 +2231,7 @@ namespace CSharpLua {
           break;
         }
         case SyntaxKind.CoalesceAssignmentExpression: {
-            var left = leftNode.AcceptExpression(this);
+            var left = VisitTarget(leftNode, rightNode, false);
             var right = VisitExpression(rightNode);
 
             LuaExpressionSyntax checkNilExpression;
@@ -2269,7 +2275,7 @@ namespace CSharpLua {
     }
 
     private LuaExpressionSyntax BuildBoolXorOfNullAssignmentExpression(ExpressionSyntax leftNode, ExpressionSyntax rightNode, bool isLeftNullable, bool isRightNullable) {
-      var left = VisitExpression(leftNode);
+      var left = VisitTarget(leftNode, rightNode);
       var right = VisitExpression(rightNode);
       LuaExpressionSyntax result;
       if (right.IsNil()) {
@@ -2283,7 +2289,7 @@ namespace CSharpLua {
     }
 
     private LuaExpressionSyntax BuildLeftNullableBoolLogicAssignmentExpression(ExpressionSyntax leftNode, ExpressionSyntax rightNode, string boolOperatorToken) {
-      var left = VisitExpression(leftNode);
+      var left = VisitTarget(leftNode, rightNode);
       var right = VisitExpression(rightNode);
       var temp = GetTempIdentifier();
       LuaExpressionSyntax identifier;
@@ -2343,6 +2349,14 @@ namespace CSharpLua {
 
     private LuaExpressionSyntax InternalVisitAssignmentExpression(AssignmentExpressionSyntax node) {
       List<LuaExpressionSyntax> assignments = new List<LuaExpressionSyntax>();
+
+      // In a = b = c the value of b is read again, as the value of the assignment to it: each target is taken once, left to
+      // right, before the values.
+      if (node.Right is AssignmentExpressionSyntax) {
+        for (ExpressionSyntax chained = node; chained is AssignmentExpressionSyntax link; chained = link.Right) {
+          VisitTarget(link.Left, link.Right, !link.IsKind(SyntaxKind.SimpleAssignmentExpression), true);
+        }
+      }
 
       while (true) {
         var leftExpression = node.Left;
@@ -2410,6 +2424,18 @@ namespace CSharpLua {
     }
 
     public override LuaSyntaxNode VisitAssignmentExpression(AssignmentExpressionSyntax node) {
+      try {
+        return VisitAssignmentExpressionOnce(node);
+      } finally {
+        if (stableTargets_.Count > 0) {
+          for (ExpressionSyntax chained = node; chained is AssignmentExpressionSyntax link; chained = link.Right) {
+            stableTargets_.Remove(link.Left);
+          }
+        }
+      }
+    }
+
+    private LuaSyntaxNode VisitAssignmentExpressionOnce(AssignmentExpressionSyntax node) {
       var assignment = InternalVisitAssignmentExpression(node);
       if (IsInlineAssignment(node)) {
         CurBlock.Statements.Add(assignment);
@@ -2423,7 +2449,7 @@ namespace CSharpLua {
           getter.ArgumentList.Arguments.RemoveAtLast();
           assignment = getter;
         } else {
-          assignment = node.Left.AcceptExpression(this);
+          assignment = VisitTarget(node.Left, null, false);
         }
       }
       return assignment;
@@ -6028,7 +6054,14 @@ namespace CSharpLua {
         return GetUserDefinedOperatorExpression(methodSymbol, node.Operand);
       }
 
-      var operand = VisitExpression(node.Operand);
+      LuaExpressionSyntax operand;
+      if (kind is SyntaxKind.PreIncrementExpression or SyntaxKind.PreDecrementExpression) {
+        // The object and the index are taken once, as the operand is read and written.
+        operand = VisitTarget(node.Operand, null);
+        stableTargets_.Remove(node.Operand);
+      } else {
+        operand = VisitExpression(node.Operand);
+      }
       switch (kind) {
         case SyntaxKind.PreIncrementExpression:
         case SyntaxKind.PreDecrementExpression: {
@@ -6038,13 +6071,13 @@ namespace CSharpLua {
           {
             case LuaMemberAccessExpressionSyntax memberAccess:
             {
-              if (memberAccess.Expression != LuaIdentifierNameSyntax.This) {
+              if (memberAccess.Expression != LuaIdentifierNameSyntax.This && !IsTargetTemp(memberAccess.Expression)) {
                 memberAccess = GetTempUnaryExpression(memberAccess, out var localTemp);
                 CurBlock.Statements.Add(localTemp);
               }
               return BuildPrefixUnaryExpression(isSingleLine, operatorToken, memberAccess, node);
             }
-            case LuaPropertyAdapterExpressionSyntax propertyAdapter when propertyAdapter.Expression != null:
+            case LuaPropertyAdapterExpressionSyntax propertyAdapter when propertyAdapter.Expression != null && !IsTargetTemp(propertyAdapter.Expression):
             {
               var getAdapter = GetTempPropertyUnaryExpression(propertyAdapter, out var localTemp);
               CurBlock.Statements.Add(localTemp);
@@ -6157,8 +6190,15 @@ namespace CSharpLua {
     }
 
     public override LuaSyntaxNode VisitPostfixUnaryExpression(PostfixUnaryExpressionSyntax node) {
-      var operand = node.Operand.AcceptExpression(this);
       SyntaxKind kind = node.Kind();
+      LuaExpressionSyntax operand;
+      if (kind is SyntaxKind.PostIncrementExpression or SyntaxKind.PostDecrementExpression) {
+        // The object and the index are taken once, as the operand is read and written.
+        operand = VisitTarget(node.Operand, null, false);
+        stableTargets_.Remove(node.Operand);
+      } else {
+        operand = node.Operand.AcceptExpression(this);
+      }
       if (kind == SyntaxKind.SuppressNullableWarningExpression) {
         return operand;
       }
@@ -6170,13 +6210,13 @@ namespace CSharpLua {
       {
         case LuaMemberAccessExpressionSyntax memberAccess:
         {
-          if (memberAccess.Expression != LuaIdentifierNameSyntax.This) {
+          if (memberAccess.Expression != LuaIdentifierNameSyntax.This && !IsTargetTemp(memberAccess.Expression)) {
             memberAccess = GetTempUnaryExpression(memberAccess, out var localTemp);
             CurBlock.Statements.Add(localTemp);
           }
           return BuildPostfixUnaryExpression(isSingleLine, operatorToken, memberAccess, node);
         }
-        case LuaPropertyAdapterExpressionSyntax propertyAdapter when propertyAdapter.Expression != null:
+        case LuaPropertyAdapterExpressionSyntax propertyAdapter when propertyAdapter.Expression != null && !IsTargetTemp(propertyAdapter.Expression):
         {
           var getAdapter = GetTempPropertyUnaryExpression(propertyAdapter, out var localTemp);
           CurBlock.Statements.Add(localTemp);

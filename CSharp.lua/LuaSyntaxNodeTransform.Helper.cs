@@ -1792,6 +1792,10 @@ namespace CSharpLua {
     }
 
     private LuaExpressionSyntax VisitExpression(ExpressionSyntax node) {
+      if (stableTargets_.Count > 0 && stableTargets_.TryGetValue(node, out var stableTarget)) {
+        return CloneTarget(stableTarget);
+      }
+
       var luaExpression = node.AcceptExpression(this);
       CheckConversion(node, ref luaExpression);
       return luaExpression;
