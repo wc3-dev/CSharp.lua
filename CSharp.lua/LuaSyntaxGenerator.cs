@@ -187,6 +187,7 @@ namespace CSharpLua {
     private readonly ConcurrentHashSet<ISymbol> forcePublicSymbols_ = new(SymbolEqualityComparer.Default);
     private readonly ConcurrentList<LuaEnumDeclarationSyntax> enumDeclarations_ = new();
     private readonly ConcurrentDictionary<INamedTypeSymbol, ConcurrentList<PartialTypeDeclaration>> partialTypes_ = new(SymbolEqualityComparer.Default);
+    private readonly ConcurrentDictionary<INamedTypeSymbol, HashSet<ISymbol>> writtenMembers_ = new(SymbolEqualityComparer.Default);
     private readonly ImmutableList<string> fileBanner_;
     private readonly ImmutableHashSet<string> monoBehaviourSpecialMethodNames_;
     // The attributes of each file, which are written in the order of the files, not of the threads that read them.
@@ -558,6 +559,60 @@ namespace CSharpLua {
 
     internal bool IsForcePublicSymbol(ISymbol symbol) {
       return forcePublicSymbols_.Contains(symbol.OriginalDefinition);
+    }
+
+    /// <summary>
+    /// Whether the code of the member's own type, its parts and the types nested in it, assigns the member, passes it as a ref
+    /// or an out argument, or takes a ref to it. Only that code can write a private member, or a readonly field or a get-only
+    /// property after the type's constructors have run.
+    /// </summary>
+    internal bool IsWrittenInDeclaringType(ISymbol member) {
+      var written = writtenMembers_.GetOrAdd(member.ContainingType, type => {
+        var result = new HashSet<ISymbol>(SymbolEqualityComparer.Default);
+        foreach (var reference in type.DeclaringSyntaxReferences) {
+          var root = reference.GetSyntax();
+          var semanticModel = GetSemanticModel(root.SyntaxTree);
+          void AddNamesOf(SyntaxNode target) {
+            foreach (var name in target.DescendantNodesAndSelf().OfType<IdentifierNameSyntax>()) {
+              if (semanticModel.GetSymbolInfo(name).Symbol is { } symbol) {
+                result.Add(symbol.OriginalDefinition);
+              }
+            }
+          }
+          foreach (var node in root.DescendantNodes()) {
+            switch (node) {
+              case AssignmentExpressionSyntax assignment:
+                AddNamesOf(assignment.Left);
+                break;
+              case ArgumentSyntax argument when argument.RefKindKeyword.IsKind(SyntaxKind.RefKeyword) || argument.RefKindKeyword.IsKind(SyntaxKind.OutKeyword):
+                AddNamesOf(argument.Expression);
+                break;
+              case RefExpressionSyntax refExpression:
+                AddNamesOf(refExpression.Expression);
+                break;
+            }
+          }
+        }
+        return result;
+      });
+      return written.Contains(member.OriginalDefinition);
+    }
+
+    // An instance string with a text as its initial value was put on the class table, as a number or a boolean is, where a
+    // nil set on the object reads through to it: tampered = null left tampered == null false. The text is kept there only
+    // when nothing can set the member to null: it is static, or it is private, a readonly field or a get-only property, and
+    // the code of its type never writes it again. Any other is given its text in the constructor, on each object.
+    internal bool IsTextKeptOnClassTable(ISymbol member, ITypeSymbol type, bool isStatic) {
+      if (isStatic || type.SpecialType != SpecialType.System_String) {
+        return true;
+      }
+
+      bool onlyItsTypeWrites = member switch {
+        IFieldSymbol field => field.IsReadOnly || field.DeclaredAccessibility == Accessibility.Private,
+        IPropertySymbol property => property.SetMethod == null || property.DeclaredAccessibility == Accessibility.Private,
+        _ => false,
+      };
+      return onlyItsTypeWrites && !IsWrittenInDeclaringType(member);
     }
 
     internal bool IsPrivate(ISymbol symbol) {
@@ -2257,7 +2312,7 @@ namespace CSharpLua {
       return false;
     }
 
-    private static bool IsInitFieldExists<T>(IEnumerable<T> fieldSymbols, Func<T, ITypeSymbol> fieldTypeFunc, Func<SyntaxNode, ExpressionSyntax> fieldValueFunc) where T : ISymbol {
+    private bool IsInitFieldExists<T>(IEnumerable<T> fieldSymbols, Func<T, ITypeSymbol> fieldTypeFunc, Func<SyntaxNode, ExpressionSyntax> fieldValueFunc) where T : ISymbol {
       foreach (var field in fieldSymbols) {
         var fieldType = fieldTypeFunc(field);
         if (fieldType.IsCustomValueType() && !fieldType.IsNullableType()) {
@@ -2270,7 +2325,7 @@ namespace CSharpLua {
           if (valueExpression != null) {
             var valueKind = valueExpression.Kind();
             if (valueKind != SyntaxKind.NullLiteralExpression) {
-              bool isImmutable = fieldType.IsImmutable() && valueKind.IsLiteralExpression();
+              bool isImmutable = fieldType.IsImmutable() && valueKind.IsLiteralExpression() && IsTextKeptOnClassTable(field, fieldType, field.IsStatic);
               if (!isImmutable) {
                 return true;
               }
@@ -2282,7 +2337,7 @@ namespace CSharpLua {
       return false;
     }
 
-    private static bool IsInitFieldExists(INamedTypeSymbol symbol, bool isStatic) {
+    private bool IsInitFieldExists(INamedTypeSymbol symbol, bool isStatic) {
       var members = symbol.GetMembers().Where(i => i.IsStatic == isStatic).ToArray();
       var fields = members.OfType<IFieldSymbol>();
       if (IsInitFieldExists(fields, i => i.Type, node => ((VariableDeclaratorSyntax)node).Initializer?.Value)) {
