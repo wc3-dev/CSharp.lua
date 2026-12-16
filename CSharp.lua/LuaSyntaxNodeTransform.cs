@@ -2851,6 +2851,10 @@ namespace CSharpLua {
       var writtenOrder = new WrittenOrderArguments();
       var arguments = BuildInvocationArguments(symbol, node, out var refOrOutArguments, writtenOrder);
       var expression = node.Expression.AcceptExpression(this);
+      // A function written in place and called (new Func<int>(() => v)()) is read as a value only in brackets.
+      if (expression is LuaFunctionExpressionSyntax) {
+        expression = expression.Parenthesized();
+      }
       var invocation = CheckInvocationExpression(symbol, expression);
       invocation.AddArguments(arguments);
       LuaExpressionSyntax resultExpression = invocation;
