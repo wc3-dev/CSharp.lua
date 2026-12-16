@@ -485,6 +485,12 @@ namespace CSharpLua {
         foreach (var p in ctor.Parameters) {
           if (index < parameterList.Parameters.Count) {
             var parameterName = parameterList.Parameters[index];
+            if (isRecord && IsInheritedMemberOfItsOwn(typeSymbol, p.Name)) {
+              // record D(int A, int B) : Base(A), where Base has a B of its own (a getter, an initialized property): the parameter
+              // creates no property and keeps no value, and the field of that name would show in place of the base's.
+              ++index;
+              continue;
+            }
             var fieldName = isRecord ? GetRecordParameterField(typeSymbol, p.Name, parameterName) : GetPrimaryParameterField(typeSymbol, p.Name, parameterName);
             LuaStatementSyntax keep = LuaIdentifierNameSyntax.This.MemberAccess(fieldName).Assignment(parameterName);
             function.AddStatement(keep);
@@ -552,6 +558,20 @@ namespace CSharpLua {
         }
       }
       return luaName;
+    }
+
+    private bool IsInheritedMemberOfItsOwn(INamedTypeSymbol type, string name) {
+      if (type.GetMembers(name).Any(i => i is IPropertySymbol or IFieldSymbol)) {
+        return false;
+      }
+      for (var t = type.BaseType; t != null && !t.IsSystemObjectOrValueType(); t = t.BaseType) {
+        var member = t.GetMembers(name).FirstOrDefault(i => i is IPropertySymbol or IFieldSymbol);
+        if (member != null) {
+          // A positional parameter of the base record is set by the base's own constructor; any other member is no parameter's.
+          return !member.DeclaringSyntaxReferences.Any(i => i.GetSyntax() is ParameterSyntax);
+        }
+      }
+      return false;
     }
 
     private static bool IsInsidePrimaryConstructor(SyntaxNode node) {

@@ -64,5 +64,33 @@ sb.Append(new Kinds(K.C, 'p', null, false, 2));
 Console.WriteLine(sb.ToString());
 """, Records);
     }
+
+    // A positional parameter named like a member the record inherits makes no property and keeps no value: the text shows the
+    // base's member (a getter, an initialized property), not the parameter.
+    [TestMethod]
+    public void TestParameterNamedLikeAnInheritedMember() {
+      SameAsNet.Prints("""
+Console.WriteLine(new Q2(1, 2));
+Console.WriteLine(new Q2(1, 2).B);
+Console.WriteLine(new Q3(1));
+Console.WriteLine(new R2(1, 2, 3));
+Console.WriteLine(new R4(1, 2));
+Console.WriteLine(new R6(1, 2));
+Console.WriteLine(new R6(1, 2).B);
+var (a, b) = new R4(7, 8);
+Console.WriteLine(a + " " + b);
+Console.WriteLine(new R4(1, 2) == new R4(1, 3));
+""", """
+record Q1(int A) { public virtual int B => 3; }
+record Q2(int A, int B) : Q1(A);
+record Q3(int A) : Q1(A) { public override int B => 9; }
+record R1(int A, int B);
+record R2(int A, int B, int C) : R1(A, B);
+record R3(int A) { public int B { get; } = 5; }
+record R4(int A, int B) : R3(A);
+record R5(int A) { public virtual int B { get; init; } = 6; }
+record R6(int A, int B) : R5(A);
+""");
+    }
   }
 }
