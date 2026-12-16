@@ -912,8 +912,8 @@ namespace CSharpLua {
       return functionExpress;
     }
 
-    private LuaStatementSyntax BuildCheckLoopControlInvocationExpression(LuaInvocationExpressionSyntax invocationExpression, LuaCheckLoopControlExpressionSyntax check, SyntaxNode node) {
-      return BuildCheckLoopControlInvocationExpression(invocationExpression, check.HasReturn, check.HasBreak, check.HasContinue, node);
+    private LuaStatementSyntax BuildCheckLoopControlInvocationExpression(LuaInvocationExpressionSyntax invocationExpression, LuaCheckLoopControlExpressionSyntax check, SyntaxNode node, bool isInFunction = false) {
+      return BuildCheckLoopControlInvocationExpression(invocationExpression, check.HasReturn, check.HasBreak, check.HasContinue, node, isInFunction);
     }
 
     private LuaStatementSyntax BuildCheckLoopControlInvocationExpression(LuaInvocationExpressionSyntax invocationExpression, IEnumerable<LuaCheckLoopControlExpressionSyntax> checks, SyntaxNode node) {
@@ -922,7 +922,8 @@ namespace CSharpLua {
 
     // node is the C# statement the invocation is written for: a break or continue passed on from the function is passed on
     // again when node is inside another function within the loop.
-    private LuaStatementSyntax BuildCheckLoopControlInvocationExpression(LuaInvocationExpressionSyntax invocationExpression, bool hasReturn, bool hasBreak, bool hasContinue, SyntaxNode node) {
+    // isInFunction: the invocation is written inside a function of its own that the C# statement does not show (the using of one value inside the using of the one before it).
+    private LuaStatementSyntax BuildCheckLoopControlInvocationExpression(LuaInvocationExpressionSyntax invocationExpression, bool hasReturn, bool hasBreak, bool hasContinue, SyntaxNode node, bool isInFunction = false) {
       if (!hasReturn && !hasBreak && !hasContinue) {
         return invocationExpression;
       }
@@ -950,7 +951,7 @@ namespace CSharpLua {
 
       if (hasBreak || hasContinue) {
         var condition = status.EqualsEquals(LuaIdentifierLiteralExpressionSyntax.False);
-        LuaStatementSyntax exit = IsLoopExitInFunction(node, !hasBreak) ? new LuaReturnStatementSyntax(LuaIdentifierLiteralExpressionSyntax.False) : LuaBreakStatementSyntax.Instance;
+        LuaStatementSyntax exit = (isInFunction ? MarkLoopExitInFunction(!hasBreak) : IsLoopExitInFunction(node, !hasBreak)) ? new LuaReturnStatementSyntax(LuaIdentifierLiteralExpressionSyntax.False) : LuaBreakStatementSyntax.Instance;
         if (ifStatement != null) {
           var elseIfStatement = new LuaElseIfStatementSyntax(condition);
           elseIfStatement.Body.AddStatement(exit);
@@ -1004,7 +1005,14 @@ namespace CSharpLua {
       return  BuildUsingStatement(new LuaUsingAdapterExpressionSyntax(), variableIdentifiers, variableExpressions, writeStatements, node);
     }
 
-    private LuaStatementSyntax BuildUsingStatement(LuaUsingAdapterExpressionSyntax usingAdapterExpress, List<LuaIdentifierNameSyntax> variableIdentifiers, List<LuaExpressionSyntax> variableExpressions, Action<LuaBlockSyntax> writeStatements, SyntaxNode node) {
+    private LuaStatementSyntax BuildUsingStatement(LuaUsingAdapterExpressionSyntax usingAdapterExpress, List<LuaIdentifierNameSyntax> variableIdentifiers, List<LuaExpressionSyntax> variableExpressions, Action<LuaBlockSyntax> writeStatements, SyntaxNode node, bool isInFunction = false) {
+      // Each value is made in the using of the one before it, as C# does: a value that throws while it is made leaves the ones before it to be disposed,
+      // which one call that is given them all (System.usingX) could not do, as its arguments are all made before it is called.
+      if (variableExpressions.Count > 1) {
+        var outer = new LuaUsingAdapterExpressionSyntax();
+        return BuildUsingStatement(outer, variableIdentifiers.GetRange(0, 1), variableExpressions.GetRange(0, 1),
+          body => body.AddStatement(BuildUsingStatement(usingAdapterExpress, variableIdentifiers.GetRange(1, variableIdentifiers.Count - 1), variableExpressions.GetRange(1, variableExpressions.Count - 1), writeStatements, node, true)), node, isInFunction);
+      }
       usingAdapterExpress.ParameterList.Parameters.AddRange(variableIdentifiers);
       PushFunction(usingAdapterExpress);
       var block = new LuaBlockSyntax();
@@ -1012,17 +1020,10 @@ namespace CSharpLua {
       usingAdapterExpress.AddStatements(block.Statements);
       PopFunction();
 
-      if (variableExpressions.Count == 1) {
-        var usingInvocationExpression = new LuaInvocationExpressionSyntax(LuaIdentifierNameSyntax.Using);
-        usingInvocationExpression.AddArgument(variableExpressions.First());
-        usingInvocationExpression.AddArgument(usingAdapterExpress);
-        return BuildCheckLoopControlInvocationExpression(usingInvocationExpression, usingAdapterExpress, node);
-      } else {
-        var usingInvocationExpression = new LuaInvocationExpressionSyntax(LuaIdentifierNameSyntax.UsingX);
-        usingInvocationExpression.AddArgument(usingAdapterExpress);
-        usingInvocationExpression.ArgumentList.Arguments.AddRange(variableExpressions);
-        return BuildCheckLoopControlInvocationExpression(usingInvocationExpression, usingAdapterExpress, node);
-      }
+      var usingInvocationExpression = new LuaInvocationExpressionSyntax(LuaIdentifierNameSyntax.Using);
+      usingInvocationExpression.AddArgument(variableExpressions.First());
+      usingInvocationExpression.AddArgument(usingAdapterExpress);
+      return BuildCheckLoopControlInvocationExpression(usingInvocationExpression, usingAdapterExpress, node, isInFunction);
     }
 
     public override LuaSyntaxNode VisitUsingStatement(UsingStatementSyntax node) {
@@ -2475,3 +2476,5 @@ namespace CSharpLua {
     }
   }
 }
+
+

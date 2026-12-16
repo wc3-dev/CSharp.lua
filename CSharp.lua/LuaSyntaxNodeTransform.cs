@@ -5126,6 +5126,17 @@ namespace CSharpLua {
       }
     }
 
+    // A break or continue that leaves the function the current using is written into: it leaves it with false, and the function's caller passes it on.
+    private bool MarkLoopExitInFunction(bool isContinue) {
+      var check = (LuaCheckLoopControlExpressionSyntax)CurFunction;
+      if (isContinue) {
+        check.HasContinue = true;
+      } else {
+        check.HasBreak = true;
+      }
+      return true;
+    }
+
     private bool CheckBreakLastBlockStatement(BreakStatementSyntax node) {
       if (IsLuaClassic) {
         switch (node.Parent.Kind()) {
@@ -6896,3 +6907,4 @@ namespace CSharpLua {
     }
   }
 }
+
