@@ -1532,7 +1532,10 @@ function Enumerable.Sum(source, ...)
   if len == 0 then
     local sum = 0
     for _, v in each(source) do
-      sum = sum + v
+      -- the nulls of a nullable are left out
+      if v ~= nil then
+        sum = sum + v
+      end
     end
     return sum
   else
@@ -1540,7 +1543,10 @@ function Enumerable.Sum(source, ...)
     if selector == nil then throw(ArgumentNullException("selector")) end
     local sum = 0
     for _, v in each(source) do
-      sum = sum + selector(v)
+      v = selector(v)
+      if v ~= nil then
+        sum = sum + v
+      end
     end
     return sum
   end
@@ -1555,6 +1561,8 @@ local function minOrMax(compareFn, source, ...)
   else
     selector, T = ...
     if selector == nil then throw(ArgumentNullException("selector")) end
+    -- A selector to a nullable (Max(x => (int?)x.Level)) gives no type: its nulls are left out, and none at all is null.
+    if T == nil then T = System.Object end
   end
   local comparer = Comparer_1(T).getDefault()
   local compare = comparer.Compare
@@ -1614,7 +1622,8 @@ local function minByOrMaxBy(compareFn, source, keySelector, comparer, TSource, T
   for _, x in each(source) do
     local xKey = keySelector(x)
     if hasItem then
-      if compareFn(compare, comparer, xKey, key) then
+      -- A null key (of a nullable or a reference) is left out, unless every key is null: then the first element is it.
+      if xKey ~= nil and (key == nil or compareFn(compare, comparer, xKey, key)) then
         key = xKey
         item = x
       end
@@ -1639,6 +1648,26 @@ end
 
 function Enumerable.MaxBy(source, keySelector, comparer, TSource, TKey)
   return minByOrMaxBy(maxFn, source, keySelector, comparer, TSource, TKey)
+end
+
+-- The average of a nullable: the nulls are left out, and none left is null.
+function Enumerable.AverageOrNull(source, ...)
+  if source == nil then throw(ArgumentNullException("source")) end
+  local sum, count = 0, 0
+  local selector = ...
+  for _, v in each(source) do
+    if selector ~= nil then
+      v = selector(v)
+    end
+    if v ~= nil then
+      sum = sum + v
+      count = count + 1
+    end
+  end
+  if count > 0 then
+    return sum / count
+  end
+  return nil
 end
 
 function Enumerable.Average(source, ...)
