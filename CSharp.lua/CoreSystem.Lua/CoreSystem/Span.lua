@@ -120,6 +120,9 @@ local Span = {
     local ctor = System.Span(this.__genericT__)
     return ctor(this._array, newMin, newMax - newMin + 1)
   end,
+  ToString = function (this)
+    return System.spanToString(this, "Span")
+  end,
   ToArray = function (this)
     local T, t = this.__genericT__, {}
     for i = this._min, this._max do
