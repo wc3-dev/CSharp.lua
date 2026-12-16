@@ -931,6 +931,30 @@ local function checkedOverflow()
   throw(System.OverflowException(), 2)
 end
 
+-- x / -1 and x % -1 with the constant -1 written: .NET throws OverflowException for the least int (or long), also unchecked;
+-- for any other the result is -x and 0. A division by a -1 held in a variable is System.div's.
+local leastLong = math.mininteger or -2.0 ^ 63
+
+function System.divMinusOne32(x)
+  if x == -2147483648 then throw(System.OverflowException(), 2) end
+  return -x
+end
+
+function System.divMinusOne64(x)
+  if x == leastLong then throw(System.OverflowException(), 2) end
+  return -x
+end
+
+function System.modMinusOne32(x)
+  if x == -2147483648 then throw(System.OverflowException(), 2) end
+  return 0
+end
+
+function System.modMinusOne64(x)
+  if x == leastLong then throw(System.OverflowException(), 2) end
+  return 0
+end
+
 function System.checkedAdd(a, b)
   local r = a + b
   if r > 2147483647 or r < -2147483648 or ((a ~ r) & (b ~ r)) < 0 then
