@@ -223,38 +223,40 @@ namespace CSharpLua {
       if (node.NameEquals != null) {
         name = node.NameEquals.Accept<LuaIdentifierNameSyntax>(this);
       } else {
+        // The name a read of the member uses (row.end is end1 in the Lua, and a member with other than ASCII letters another).
         var property = semanticModel_.GetDeclaredSymbol(node);
-        name = property!.Name;
+        name = GetMemberName(property!);
       }
       return new LuaKeyValueTableItemSyntax(name, expression);
     }
 
     public override LuaSyntaxNode VisitAnonymousObjectCreationExpression(AnonymousObjectCreationExpressionSyntax node) {
       var table = new LuaTableExpression();
-      // The members' names in the order written, which a Lua table does not keep and ToString shows; a char (:c) or an
-      // enum (:e, its type given after) is a number there, so its kind is kept with the name.
-      var shape = new System.Text.StringBuilder();
+      // The members' keys in the order written, which a Lua table does not keep, with the name the code gives each when
+      // it is another (key=Name), which ToString shows; a char (:c) or an enum (:e and its name, its type given after the
+      // text) is a number there, so its kind is kept with the key.
+      var shape = new LuaAnonymousShapeNameSyntax();
       var enums = new List<LuaExpressionSyntax>();
       foreach (var initializer in node.Initializers) {
         var item = initializer.Accept<LuaKeyValueTableItemSyntax>(this);
         table.Items.Add(item);
-        if (shape.Length > 0) {
-          shape.Append(',');
-        }
-        shape.Append(semanticModel_.GetDeclaredSymbol(initializer)?.Name ?? initializer.NameEquals?.Name.Identifier.ValueText);
+        string kind = null;
         var type = semanticModel_.GetTypeInfo(initializer.Expression).Type;
         if (type != null && type.IsNullableType(out var elementType)) {
           type = elementType;
         }
         if (type?.SpecialType == SpecialType.System_Char) {
-          shape.Append(":c");
+          kind = ":c";
         } else if (type != null && type.IsEnumType(out var enumType, out _)) {
           AddExportEnum(enumType);
-          shape.Append(":e");
+          // The enum's own name is in the text, so two enums give two shapes (and two types, as in C#).
+          kind = ":e" + enumType.ToDisplayString().Replace(", ", ";");
           enums.Add(GetTypeShortName(enumType));
         }
+        var name = semanticModel_.GetDeclaredSymbol(initializer)?.Name ?? initializer.NameEquals?.Name.Identifier.ValueText;
+        shape.Add(((LuaTableLiteralKeySyntax)item.Key).Identifier, name, kind);
       }
-      var invocation = LuaIdentifierNameSyntax.AnonymousType.Invocation(table, new LuaStringLiteralExpressionSyntax(shape.ToString()));
+      var invocation = LuaIdentifierNameSyntax.AnonymousType.Invocation(table, new LuaStringLiteralExpressionSyntax(shape));
       foreach (var enumName in enums) {
         invocation.AddArgument(enumName);
       }

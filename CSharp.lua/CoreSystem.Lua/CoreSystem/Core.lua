@@ -1449,7 +1449,7 @@ AnonymousType = defCls("System.AnonymousType", {
   -- a number in the table and is written as its letter or name.
   ToString = function (this)
     local shape = getmetatable(this)
-    local names, kinds = shape.__shapeNames__, shape.__shapeKinds__
+    local names, shown, kinds = shape.__shapeNames__, shape.__shapeShown__, shape.__shapeKinds__
     if names == nil then return "System.AnonymousType" end
     if #names == 0 then return "{ }" end
     local t = {}
@@ -1466,7 +1466,7 @@ AnonymousType = defCls("System.AnonymousType", {
       else
         s = toString(v)
       end
-      t[i] = names[i] .. " = " .. s
+      t[i] = shown[i] .. " = " .. s
     end
     return "{ " .. table.concat(t, ", ") .. " }"
   end,
@@ -1495,18 +1495,25 @@ AnonymousType = defCls("System.AnonymousType", {
 local anonymousShapes = {}
 
 local function anonymousShape(text, ...)
-  local names, kinds = {}, {}
+  local names, shown, kinds = {}, {}, {}
   local enums, e = { ... }, 0
-  for name, kind in text:gmatch("([^,:]+):?(%a?)") do
-    names[#names + 1] = name
+  for item in text:gmatch("[^,]+") do
+    local body, kind = item:match("^([^:]*):(.*)$")
+    if body then
+      item = body
+    end
+    local key, name = item:match("^([^=]*)=(.*)$")
+    local n = #names + 1
+    names[n] = key or item
+    shown[n] = name or key or item
     if kind == "c" then
-      kinds[#names] = true
-    elseif kind == "e" then
+      kinds[n] = true
+    elseif kind then
       e = e + 1
-      kinds[#names] = enums[e]
+      kinds[n] = enums[e]
     end
   end
-  local shape = setmetatable({ __shapeNames__ = names, __shapeKinds__ = kinds }, AnonymousType)
+  local shape = setmetatable({ __shapeNames__ = names, __shapeShown__ = shown, __shapeKinds__ = kinds }, AnonymousType)
   shape.__index = shape
   anonymousShapes[text] = shape
   return shape

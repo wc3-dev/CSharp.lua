@@ -14,6 +14,8 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
+using System.Collections.Generic;
+
 namespace CSharpLua.LuaAst {
   public class LuaIdentifierNameSyntax : LuaExpressionSyntax {
     public string ValueText { get; }
@@ -202,6 +204,34 @@ namespace CSharpLua.LuaAst {
 
     internal override void Render(LuaRenderer renderer) {
       NameExpression.Render(renderer);
+    }
+  }
+
+  /// <summary>The text of an anonymous object's shape ("X,end1=end,C:c"): written when the file is, as the keys' names are settled by then.</summary>
+  public sealed class LuaAnonymousShapeNameSyntax : LuaIdentifierNameSyntax {
+    private readonly List<(LuaIdentifierNameSyntax Key, string Name, string Kind)> parts_ = new();
+
+    public LuaAnonymousShapeNameSyntax() : base("") {
+    }
+
+    public void Add(LuaIdentifierNameSyntax key, string name, string kind) {
+      parts_.Add((key, name, kind));
+    }
+
+    internal override void Render(LuaRenderer renderer) {
+      var text = new System.Text.StringBuilder();
+      foreach (var (key, name, kind) in parts_) {
+        if (text.Length > 0) {
+          text.Append(',');
+        }
+        var keyText = key.TextOfName();
+        text.Append(keyText);
+        if (name != keyText) {
+          text.Append('=').Append(name);
+        }
+        text.Append(kind);
+      }
+      renderer.Render((LuaIdentifierNameSyntax)text.ToString());
     }
   }
 
