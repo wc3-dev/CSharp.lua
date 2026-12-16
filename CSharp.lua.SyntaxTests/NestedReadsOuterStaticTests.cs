@@ -56,5 +56,58 @@ Console.WriteLine(Order.Nested.Read());
 Console.WriteLine(string.Join(",", Order.Log));
 """, Types);
     }
+
+    // The outer type's own static constructor makes an object of the nested type and reads its statics, and two types are each
+    // the other's outer and nested: no loop and no half-made type, in the order .NET runs them.
+    [TestMethod]
+    public void TestOuterConstructorUsesTheNestedType() {
+      SameAsNet.Prints("""
+Console.WriteLine(Outer2.Inner2.Read());
+Console.WriteLine(Outer2.Inner2.Log());
+Console.WriteLine(Outer2.Inner2.Read());
+Console.WriteLine(A.NA.Get());
+Console.WriteLine(B.NB.Get());
+Console.WriteLine(C.NC.Get());
+Console.WriteLine(D.ND.Get());
+""", """
+class Outer2 {
+  static List<Inner2> made = new List<Inner2>();
+  static int Count;
+  static string log = "";
+  static Outer2() { log += "O"; Count = 1; made.Add(new Inner2()); Inner2.Hits++; }
+  public class Inner2 {
+    public static int Hits;
+    static int seen = Count + 10;
+    public Inner2() { log += "i"; }
+    public static int Read() { return Count + made.Count + seen + Hits; }
+    public static string Log() { return log; }
+  }
+}
+class A {
+  static int x = 5;
+  static int ax;
+  static A() { ax = B.NB.Get() + 100; }
+  public class NA { public static int Get() { return x + ax; } }
+}
+class B {
+  static int y = 7;
+  static int by;
+  static B() { by = A.NA.Get() + 1000; }
+  public class NB { public static int Get() { return y + by; } }
+}
+class C {
+  static int x = 5;
+  static int ax;
+  static C() { ax = D.ND.Get() + 100; }
+  public class NC { public static int Get() { return x + ax; } }
+}
+class D {
+  static int y = 7;
+  static int by;
+  static D() { by = 1000; }
+  public class ND { public static int Get() { return y + by; } }
+}
+""");
+    }
   }
 }
