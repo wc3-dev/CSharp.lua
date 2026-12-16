@@ -313,8 +313,8 @@ end
 
 local Char = System.defStc("System.Char", {
   ToString = string.char,
-  CompareTo = Int.CompareTo,
-  CompareToObj = Int.CompareToObj,
+  CompareTo = System.Int16.CompareTo,
+  CompareToObj = System.Int16.CompareToObj,
   Equals = Int.Equals,
   EqualsObj = Int.EqualsObj,
   GetHashCode = Int.GetHashCode,

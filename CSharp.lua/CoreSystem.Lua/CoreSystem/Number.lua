@@ -547,7 +547,23 @@ local function parseIntWithException(s, min, max)
   end
 end
 
+-- The small integer types (and char) give the difference of the two, as .NET does: 'c'.CompareTo('a') is 2; the others
+-- give -1, 0 or 1.
+local function compareDifference(this, v)
+  return this - v
+end
+
+local function compareDifferenceObj(this, v)
+  if v == nil then return 1 end
+  if type(v) ~= "number" then
+    throw(ArgumentException("Arg_MustBeInt"))
+  end
+  return this - v
+end
+
 local SByte = define("System.SByte", {
+  CompareTo = compareDifference,
+  CompareToObj = compareDifferenceObj,
   Parse = function (s)
     return parseIntWithException(s, -128, 127)
   end,
@@ -558,6 +574,8 @@ local SByte = define("System.SByte", {
 setmetatable(SByte, Int)
 
 local Byte = define("System.Byte", {
+  CompareTo = compareDifference,
+  CompareToObj = compareDifferenceObj,
   Parse = function (s)
     return parseIntWithException(s, 0, 255)
   end,
@@ -568,6 +586,8 @@ local Byte = define("System.Byte", {
 setmetatable(Byte, Int)
 
 local Int16 = define("System.Int16", {
+  CompareTo = compareDifference,
+  CompareToObj = compareDifferenceObj,
   Parse = function (s)
     return parseIntWithException(s, -32768, 32767)
   end,
@@ -578,6 +598,8 @@ local Int16 = define("System.Int16", {
 setmetatable(Int16, Int)
 
 local UInt16 = define("System.UInt16", {
+  CompareTo = compareDifference,
+  CompareToObj = compareDifferenceObj,
   Parse = function (s)
     return parseIntWithException(s, 0, 65535)
   end,
