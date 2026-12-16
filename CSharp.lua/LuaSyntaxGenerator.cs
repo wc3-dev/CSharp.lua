@@ -1268,19 +1268,63 @@ namespace CSharpLua {
       return members;
     }
 
-    private void AddSimilarNameMembers(INamedTypeSymbol typeSymbol, List<string> names, List<ISymbol> outList, bool isWithoutPrivate = false) {
-      foreach (var member in typeSymbol.GetMembers()) {
-        if (member.IsOverride) {
-          continue;
+    // The members of a type that are not overrides, in the order GetMembers gives them, and the indexes of those that have each
+    // name (GetSymbolNames). A member numbered with the others of its name in its own and its base classes looks at the members
+    // of each class in the chain, which scanned all of them, and named all of them, once for each such member.
+    private sealed class MembersByName {
+      public readonly ISymbol[] Members;
+      public readonly Dictionary<string, List<int>> Indexes = new(StringComparer.Ordinal);
+
+      public MembersByName(LuaSyntaxGenerator generator, INamedTypeSymbol type) {
+        var members = new List<ISymbol>();
+        foreach (var member in type.GetMembers()) {
+          if (member.IsOverride) {
+            continue;
+          }
+
+          int index = members.Count;
+          members.Add(member);
+          foreach (var name in generator.GetSymbolNames(member)) {
+            if (!Indexes.TryGetValue(name, out var list)) {
+              Indexes.Add(name, list = new List<int>());
+            }
+
+            if (list.Count == 0 || list[list.Count - 1] != index) {
+              list.Add(index);
+            }
+          }
         }
 
+        Members = members.ToArray();
+      }
+    }
+
+    private readonly ConcurrentDictionary<INamedTypeSymbol, MembersByName> membersByName_ = new(SymbolEqualityComparer.Default);
+
+    private void AddSimilarNameMembers(INamedTypeSymbol typeSymbol, List<string> names, List<ISymbol> outList, bool isWithoutPrivate = false) {
+      var byName = membersByName_.GetOrAdd(typeSymbol, type => new MembersByName(this, type));
+      List<int> found;
+      if (names.Count == 1) {
+        if (!byName.Indexes.TryGetValue(names[0], out found)) {
+          return;
+        }
+      } else {
+        var set = new SortedSet<int>();
+        foreach (var name in names) {
+          if (byName.Indexes.TryGetValue(name, out var list)) {
+            set.UnionWith(list);
+          }
+        }
+
+        found = set.ToList();
+      }
+
+      foreach (int index in found) {
+        var member = byName.Members[index];
         // A base class's private method is called as a local, but its private field, field-like property or event is kept
         // in the object's table, as the class's own members are, so it takes the name as well.
         if (!isWithoutPrivate || !member.IsPrivate() || IsInstanceFieldLike(member)) {
-          var memberNames = GetSymbolNames(member);
-          if (memberNames.Exists(names.Contains)) {
-            outList.Add(member);
-          }
+          outList.Add(member);
         }
       }
     }
