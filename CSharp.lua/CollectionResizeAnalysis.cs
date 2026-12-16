@@ -157,6 +157,7 @@ namespace CSharpLua {
       return true;
     }
     private const string GameHandlers = "#game";
+    private static readonly ConcurrentDictionary<INamedTypeSymbol, bool> markedTypes_ = new(SymbolEqualityComparer.Default);
 
     // A member the game marks, by the name of the attribute: the compiler holds no list of the game's functions.
     private static bool ReachesGame(IMethodSymbol method) {
@@ -166,6 +167,12 @@ namespace CSharpLua {
         }
       }
       return false;
+    }
+
+    // A handler is given to the game by a function that carries no mark of its own (Condition(F) makes a handle of F, and the marked
+    // TriggerAddCondition takes the handle): the other functions of a type that holds marked ones are the game's too.
+    private static bool HoldsMarked(INamedTypeSymbol type) {
+      return type != null && markedTypes_.GetOrAdd(type, t => t.GetMembers().OfType<IMethodSymbol>().Any(ReachesGame));
     }
 
     private bool Walk(Facts body, Func<Op, bool, bool> match, Func<Facts, bool> unknown, Func<ISymbol, bool> followCallee, Func<string, bool> followDelegates) {
@@ -332,7 +339,7 @@ namespace CSharpLua {
     // A lambda or method group given straight to a call the game marks is a handler of the game.
     private static void AddGameHandler(Index index, ExpressionSyntax function, SemanticModel model) {
       if (function.Parent is ArgumentSyntax { Parent: ArgumentListSyntax { Parent: InvocationExpressionSyntax invocation } }
-        && model.GetSymbolInfo(invocation).Symbol is IMethodSymbol callee && ReachesGame(callee)) {
+        && model.GetSymbolInfo(invocation).Symbol is IMethodSymbol callee && (ReachesGame(callee) || HoldsMarked(callee.ContainingType))) {
         var key = GetDelegateKey(model.GetTypeInfo(function).ConvertedType);
         if (key != null) {
           index.GameHandlerTypes.Add(key);

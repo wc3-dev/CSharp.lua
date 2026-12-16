@@ -12,6 +12,10 @@ static class Natives {
   [ChangesState] public static extern void OnDeath(Action<Unit> handler);
   /// @CSharpLua.Template = "GetName({0})"
   public static extern string GetUnitName(Unit u);
+  /// @CSharpLua.Template = "Condition({0})"
+  public static extern object Condition(Func<bool> f);
+  /// @CSharpLua.Template = "TriggerAddCondition({0})"
+  [ChangesState] public static extern void TriggerAddCondition(object condition);
 }
 class Wrapper {
   public void Kill(Unit u) { Natives.KillUnit(u); }
@@ -30,4 +34,9 @@ class Prog2 {
   public int G6() { Fill(); var local = new List<Unit>(units); var visits = 0; for (var i = 0; i < local.Count; i++) { visits++; Natives.KillUnit(local[i]); } return visits; }
   public string All() { return G1() + " " + G2() + " " + G3() + " " + G4() + " " + G5() + " " + G6(); }
 }
-class Program { public static void Main() { Console.WriteLine(new Prog2().All()); } }
+class Prog3 {
+  readonly List<Unit> units = new List<Unit>();
+  public Prog3() { Natives.TriggerAddCondition(Natives.Condition(() => { units.RemoveAt(units.Count - 1); return true; })); }
+  public int H1() { units.Clear(); foreach (var n in new[] { "a", "b", "c", "d" }) units.Add(new Unit(n)); var visits = 0; for (var i = 0; i < units.Count; i++) { visits++; Natives.KillUnit(units[i]); } return visits; }
+}
+class Program { public static void Main() { Console.WriteLine(new Prog2().All() + " " + new Prog3().H1()); } }
