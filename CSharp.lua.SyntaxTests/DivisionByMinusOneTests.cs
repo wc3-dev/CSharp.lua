@@ -41,5 +41,22 @@ R("nullable some", () => { int? x = 8; return x / -1; });
 R("other divisors", () => 17 / 5 + " " + -17 / 5 + " " + 17 % -5 + " " + -17 % 5);
 """);
     }
+
+    // A nullable dividend and a divisor held in a variable keep System.div's and System.mod's answer: the least value divided by -1
+    // gives a number, where .NET throws. Recorded here as it is, not as it should be.
+    [TestMethod]
+    public void TestWhatIsLeftAsItWas() {
+      var forms = new[] {
+        ("int? x = int.MinValue; Console.WriteLine(x % -1);", "0"),
+        ("int? x = int.MinValue; Console.WriteLine(x / -1);", "2147483648"),
+        ("int x = int.MinValue; int minus = -1; Console.WriteLine(x / minus);", "2147483648"),
+        ("int x = int.MinValue; int minus = -1; Console.WriteLine(x % minus);", "0"),
+      };
+      foreach (var (body, inLua) in forms) {
+        var code = "using System;\nclass Program {\n  public static void Main() {\n" + body + "\n  }\n}\n";
+        Assert.AreEqual("EXCEPTION OverflowException\n", DotNetRun.Run(code), body);
+        Assert.AreEqual(inLua + "\n", LuaRun.Run(code), body);
+      }
+    }
   }
 }

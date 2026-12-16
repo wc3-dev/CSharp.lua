@@ -1073,6 +1073,7 @@ namespace CSharpLua {
     public override LuaSyntaxNode VisitMethodDeclaration(MethodDeclarationSyntax node) {
       if (IsExportMethodDeclaration(node)) {
         var result = BuildMethodDeclaration(node, node.AttributeLists, node.ParameterList, node.TypeParameterList, node.Body, node.ExpressionBody);
+        AddEqualsOfOtherTypesPrologue(result.Symbol, result.Function);
         bool isMoreThanLocalVariables = IsMoreThanLocalVariables(result.Symbol);
         CurType.AddMethod(result.Name, result.Function, result.IsPrivate, result.Document, isMoreThanLocalVariables, result.Symbol.IsInterfaceDefaultMethod());
         if (IsCurTypeExportMetadataAll || result.Attributes.Count > 0 || result.IsMetadata) {
@@ -1081,6 +1082,31 @@ namespace CSharpLua {
         return result.Function;
       }
       return base.VisitMethodDeclaration(node);
+    }
+
+    // A class or struct with an Equals of a class type (IEquatable<C>) and one of a number, string or bool (IEquatable<int>): an interface
+    // call on either names Equals, whichever T it is, so the first of them tells the argument by its Lua type and gives a number, a string
+    // or a bool to the other (a record has its own, BuildRecordEqualsOfOtherTypes). Only such a type gets the lines.
+    private void AddEqualsOfOtherTypesPrologue(IMethodSymbol symbol, LuaFunctionExpressionSyntax function) {
+      if (symbol is not { Name: "Equals", IsStatic: false, IsOverride: false, MethodKind: MethodKind.Ordinary, Parameters.Length: 1 } || symbol.ContainingType.IsRecord) {
+        return;
+      }
+      if (GetLuaTypeOfPlainValue(symbol.Parameters[0].Type) != null || symbol.Parameters[0].Type.SpecialType == SpecialType.System_Object) {
+        return;
+      }
+      var others = symbol.ContainingType.GetMembers("Equals").OfType<IMethodSymbol>().Where(i => i is { IsStatic: false, IsOverride: false, MethodKind: MethodKind.Ordinary, Parameters.Length: 1 }
+        && !i.IsImplicitlyDeclared && GetLuaTypeOfPlainValue(i.Parameters[0].Type) != null).ToList();
+      if (others.Count == 0 || function.ParameterList.Parameters.Count < 2) {
+        return;
+      }
+      var parameter = function.ParameterList.Parameters[1];
+      int index = 0;
+      foreach (var method in others) {
+        var isType = new LuaInvocationExpressionSyntax((LuaIdentifierNameSyntax)"type", parameter).Binary(LuaSyntaxNode.Tokens.EqualsEquals, new LuaStringLiteralExpressionSyntax(GetLuaTypeOfPlainValue(method.Parameters[0].Type)));
+        var statement = new LuaIfStatementSyntax(isType);
+        statement.Body.AddStatement(new LuaReturnStatementSyntax(LuaIdentifierNameSyntax.This.MemberAccess(GetMemberName(method), true).Invocation(parameter)));
+        function.Body.Statements.Insert(index++, statement);
+      }
     }
 
     private LuaExpressionSyntax BuildEnumNoConstantDefaultValue(ITypeSymbol typeSymbol) {
@@ -2735,6 +2761,9 @@ namespace CSharpLua {
 
     private List<Func<LuaExpressionSyntax>> FillCodeTemplateInvocationArguments(IMethodSymbol symbol, ArgumentListSyntax argumentList, List<Func<LuaExpressionSyntax>> argumentExpressions, WrittenOrderArguments writtenOrder = null) {
       argumentExpressions ??= new List<Func<LuaExpressionSyntax>>();
+      // What stands before the arguments (the receiver of an extension method called as one: xs.Max(selector: f)) moves the
+      // index of a named argument.
+      int offset = argumentExpressions.Count;
       foreach (var argument in argumentList.Arguments) {
         Func<LuaExpressionSyntax> expression = () => VisitExpression(argument.Expression);
         if (writtenOrder != null && !IsSteadyArgument(argument.Expression, argumentList)) {
@@ -2748,14 +2777,15 @@ namespace CSharpLua {
           if (index == -1) {
             throw new InvalidOperationException();
           }
-          argumentExpressions.AddAt(index, expression);
+          argumentExpressions.AddAt(index + offset, expression);
         } else {
           argumentExpressions.Add(expression);
         }
       }
 
       for (int i = 0; i < argumentExpressions.Count; ++i) {
-        argumentExpressions[i] ??= () => GetDefaultParameterValue(symbol.Parameters[i], argumentList.Parent, true);
+        int parameterIndex = i - offset;
+        argumentExpressions[i] ??= () => GetDefaultParameterValue(symbol.Parameters[parameterIndex], argumentList.Parent, true);
       }
 
       if (symbol.Parameters.Length > argumentList.Arguments.Count) {
