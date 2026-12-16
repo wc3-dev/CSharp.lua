@@ -60,11 +60,17 @@ local function notFinite(x)
   end
 end
 
--- C# writes a whole float as 4, Lua as 4.0.
+-- C# writes a whole float as 4, Lua as 4.0, and an exponent as 1E+20 and 1E-05 (at least two digits, a capital E), where
+-- Lua writes 1e+20, and 1e+020 where the C library gives three digits (Windows).
 local function numberToString(this)
   local s = notFinite(this) or tostring(this)
   if s:find("^-?%d+%.0$") then
     s = s:sub(1, -3)
+  elseif sfind(s, "e", 1, true) then
+    local mantissa, sign, digits = s:match("^(.-)e([-+])0*(%d+)$")
+    if mantissa then
+      s = mantissa .. "E" .. sign .. (#digits < 2 and "0" .. digits or digits)
+    end
   end
   return s
 end
