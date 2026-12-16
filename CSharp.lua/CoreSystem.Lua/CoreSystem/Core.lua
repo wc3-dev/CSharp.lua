@@ -1413,10 +1413,35 @@ AnonymousType = defCls("System.AnonymousType", {
     for k, v in pairs(this) do
       t[k] = v
     end
-    return setmetatable(t, AnonymousType)
+    return setmetatable(t, getmetatable(this))
+  end,
+  -- { X = 1, Name = bob }: the members in the order written, which the shape of the object keeps; a char or an enum is
+  -- a number in the table and is written as its letter or name.
+  ToString = function (this)
+    local shape = getmetatable(this)
+    local names, kinds = shape.__shapeNames__, shape.__shapeKinds__
+    if names == nil then return "System.AnonymousType" end
+    if #names == 0 then return "{ }" end
+    local t = {}
+    for i = 1, #names do
+      local v = this[names[i]]
+      local kind = kinds[i]
+      local s
+      if v == nil then
+        s = ""
+      elseif kind == true then
+        s = System.Char.ToString(v)
+      elseif kind then
+        s = System.EnumToString(v, kind)
+      else
+        s = toString(v)
+      end
+      t[i] = names[i] .. " = " .. s
+    end
+    return "{ " .. table.concat(t, ", ") .. " }"
   end,
   EqualsObj = function (this, obj)
-    if getmetatable(obj) ~= AnonymousType then return false end
+    if getmetatable(obj) ~= getmetatable(this) then return false end
     for k, v in pairs(this) do
       if not equalsObj(v, obj[k]) then
         return false
@@ -1435,8 +1460,33 @@ AnonymousType = defCls("System.AnonymousType", {
   end
 })
 
-local function anonymousTypeCreate(T, t)
-  return setmetatable(t, T)
+-- One shape for each list of member names the code writes ("X,C:c,Col:e"), made when the first object of it is, with the
+-- enum types given after the names in the order of their members.
+local anonymousShapes = {}
+
+local function anonymousShape(text, ...)
+  local names, kinds = {}, {}
+  local enums, e = { ... }, 0
+  for name, kind in text:gmatch("([^,:]+):?(%a?)") do
+    names[#names + 1] = name
+    if kind == "c" then
+      kinds[#names] = true
+    elseif kind == "e" then
+      e = e + 1
+      kinds[#names] = enums[e]
+    end
+  end
+  local shape = setmetatable({ __shapeNames__ = names, __shapeKinds__ = kinds }, AnonymousType)
+  shape.__index = shape
+  anonymousShapes[text] = shape
+  return shape
+end
+
+local function anonymousTypeCreate(T, t, text, ...)
+  if text == nil then
+    return setmetatable(t, T)
+  end
+  return setmetatable(t, anonymousShapes[text] or anonymousShape(text, ...))
 end
 
 local anonymousTypeMetaTable = setmetatable({ __index = Object, __call = anonymousTypeCreate }, Object)
