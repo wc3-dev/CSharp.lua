@@ -1654,9 +1654,28 @@ local function recordMemberNames(this, p)
   return names and pack(names()) or p
 end
 
+-- A member's text: a char or an enum is a number in Lua, so a record that has one lists the kinds of its members in
+-- __memberKinds__ (true for a char, the enum for an enum, false for the rest), in the order of __members__.
+local function recordMemberKinds(this)
+  local kinds = this.__memberKinds__
+  return kinds and pack(kinds())
+end
+
+local function recordMemberText(v, kind)
+  if v == nil then
+    return ""
+  elseif kind == true then
+    return System.Char.ToString(v)
+  elseif kind then
+    return System.EnumToString(v, kind)
+  end
+  return toString(v)
+end
+
 local function recordPrintMembers(this, builder)
   local p = pack(this.__members__())
   local names = recordMemberNames(this, p)
+  local kinds = recordMemberKinds(this)
   local n = p.n
   for i = 2, n do
     local k = p[i]
@@ -1664,7 +1683,7 @@ local function recordPrintMembers(this, builder)
     builder:Append(names[i])
     builder:Append(" = ")
     if v ~= nil then
-    builder:Append(toString(v))
+    builder:Append(recordMemberText(v, kinds and kinds[i]))
     end
     if i ~= n then
     builder:Append(", ")
@@ -1676,6 +1695,7 @@ end
 local function recordToString(this)
   local p = pack(this.__members__())
   local names = recordMemberNames(this, p)
+  local kinds = recordMemberKinds(this)
   local n = p.n
   local t = { p[1], "{" }
   local count = 3
@@ -1685,7 +1705,7 @@ local function recordToString(this)
     t[count] = names[i]
     t[count + 1] = "="
     -- A null value is no text, so a last one leaves two spaces before the "}", as in .NET ("B =  }").
-    t[count + 2] = (v ~= nil and toString(v) or "") .. (i ~= n and "," or "")
+    t[count + 2] = recordMemberText(v, kinds and kinds[i]) .. (i ~= n and "," or "")
     count = count + 3
   end
   t[count] = "}"
