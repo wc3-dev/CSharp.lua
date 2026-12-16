@@ -858,6 +858,13 @@ namespace CSharpLua {
       if (isUsingStaticName) {
         if (!CurTypeSymbol.IsContainsInternalSymbol(symbol)) {
           var usingStaticType = GetTypeName(symbol.ContainingType);
+          // A property or an event keeps being the accessor call it is, with the type before it: an assignment, += or ++ on it
+          // reaches its set, add or remove, which a member access around it would hide.
+          if (expression is LuaPropertyAdapterExpressionSyntax adapter && adapter.Expression == null) {
+            adapter.Update(usingStaticType, false);
+            outExpression = adapter;
+            return true;
+          }
           outExpression = usingStaticType.MemberAccess(expression);
           return true;
         }
@@ -3014,4 +3021,5 @@ namespace CSharpLua {
     }
   }
 }
+
 
