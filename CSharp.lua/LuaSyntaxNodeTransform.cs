@@ -2202,7 +2202,7 @@ namespace CSharpLua {
                     return result;
                   }
                 }
-                return BuildBinaryInvokeAssignmentExpression(leftNode, rightNode, LuaIdentifierNameSyntax.IntegerDiv);
+                return BuildBinaryInvokeAssignmentExpression(leftNode, rightNode, GetByMinusOneFunction(containingType, leftNode, rightNode, false) ?? LuaIdentifierNameSyntax.IntegerDiv);
               }
               break;
             }
@@ -2214,13 +2214,13 @@ namespace CSharpLua {
                     return result;
                   }
 
-                  return BuildBinaryInvokeAssignmentExpression(leftNode, rightNode, method);
+                  return BuildBinaryInvokeAssignmentExpression(leftNode, rightNode, GetByMinusOneFunction(containingType, leftNode, rightNode, true) ?? method);
                 } else {
                   if (IsPreventDebug && IsNullableAssignmentExpression(leftNode, rightNode, null, out var result, LuaIdentifierNameSyntax.Mod)) {
                     return result;
                   }
 
-                  return BuildBinaryInvokeAssignmentExpression(leftNode, rightNode, LuaIdentifierNameSyntax.Mod);
+                  return BuildBinaryInvokeAssignmentExpression(leftNode, rightNode, GetByMinusOneFunction(containingType, leftNode, rightNode, true) ?? LuaIdentifierNameSyntax.Mod);
                 }
               }
               break;
@@ -4358,6 +4358,24 @@ namespace CSharpLua {
       return node.Expression.AcceptExpression(this);
     }
 
+    // x / -1 and x % -1 with the -1 written (a constant), of an int or a long: .NET throws OverflowException for the least value,
+    // which a divisor held in a variable does too, but a check in every division is dear; the constant costs none, as the call is
+    // cheaper than System.div's.
+    private LuaIdentifierNameSyntax GetByMinusOneFunction(ITypeSymbol type, ExpressionSyntax dividend, ExpressionSyntax divisor, bool isModulo) {
+      if (semanticModel_.GetTypeInfo(dividend).Type is not { } dividendType || dividendType.IsNullableType()) {
+        return null;
+      }
+      var value = semanticModel_.GetConstantValue(divisor).Value;
+      if (!((value is int i && i == -1) || (value is long l && l == -1L))) {
+        return null;
+      }
+      return type.SpecialType switch {
+        SpecialType.System_Int32 => isModulo ? "System.modMinusOne32" : "System.divMinusOne32",
+        SpecialType.System_Int64 => isModulo ? "System.modMinusOne64" : "System.divMinusOne64",
+        _ => null,
+      };
+    }
+
     private bool IsExtremelyZero(LiteralExpressionSyntax node, string value) {
       object v = semanticModel_.GetConstantValue(node).Value;
       var isFloatZero = (v is float and 0 or double and 0);
@@ -5741,7 +5759,7 @@ namespace CSharpLua {
                   }
                 }
 
-                return BuildBinaryInvokeExpression(node, LuaIdentifierNameSyntax.IntegerDiv);
+                return BuildBinaryInvokeExpression(node, GetByMinusOneFunction(containingType, node.Left, node.Right, false) ?? LuaIdentifierNameSyntax.IntegerDiv);
               }
               break;
             }
@@ -5753,13 +5771,13 @@ namespace CSharpLua {
                     return result;
                   }
 
-                  return BuildBinaryInvokeExpression(node, method);
+                  return BuildBinaryInvokeExpression(node, GetByMinusOneFunction(containingType, node.Left, node.Right, true) ?? method);
                 } else {
                   if (IsPreventDebug && IsNullableBinaryExpression(node, null, out var result, LuaIdentifierNameSyntax.Mod)) {
                     return result;
                   }
 
-                  return BuildBinaryInvokeExpression(node, LuaIdentifierNameSyntax.Mod);
+                  return BuildBinaryInvokeExpression(node, GetByMinusOneFunction(containingType, node.Left, node.Right, true) ?? LuaIdentifierNameSyntax.Mod);
                 }
               }
               break;
