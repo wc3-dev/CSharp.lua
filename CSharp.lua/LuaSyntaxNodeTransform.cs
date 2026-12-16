@@ -3475,6 +3475,15 @@ namespace CSharpLua {
       return result;
     }
 
+    // Whether the type's static function sets the field: the type has a static constructor, or the field starts with a value that is no constant.
+    private bool IsSetByStaticConstructor(ISymbol symbol) {
+      if (generator_.IsExplicitStaticCtorExists(symbol.ContainingType)) {
+        return true;
+      }
+      return symbol.DeclaringSyntaxReferences.Select(i => i.GetSyntax()).OfType<VariableDeclaratorSyntax>()
+        .Any(i => i.Initializer != null && !semanticModel_.GetConstantValue(i.Initializer.Value).HasValue);
+    }
+
     private LuaExpressionSyntax BuildStaticFieldName(ISymbol symbol, bool isReadOnly, IdentifierNameSyntax node) {
       Contract.Assert(symbol.IsStatic);
       LuaIdentifierNameSyntax name = GetMemberName(symbol);
@@ -3521,6 +3530,11 @@ namespace CSharpLua {
           }
           var typeName = GetTypeName(symbol.ContainingType);
           return typeName.MemberAccess(name);
+        }
+        // A type nested in the one that has the field reads it as a local of the outer type's chunk, which does not run the outer
+        // type's static constructor: the nested type's own runs it first (C149).
+        if (!symbol.ContainingType.EQ(CurTypeSymbol) && !symbol.ContainingType.IsGenericType && IsSetByStaticConstructor(symbol)) {
+          CurType.AddOuterStaticTouch(symbol.ContainingType.ToDisplayString(), GetTypeName(symbol.ContainingType));
         }
       }
 
