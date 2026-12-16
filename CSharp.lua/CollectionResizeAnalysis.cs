@@ -66,6 +66,9 @@ namespace CSharpLua {
       public readonly HashSet<ISymbol> Callees = new(SymbolEqualityComparer.Default);
       public readonly HashSet<string> DelegateCalls = new();
       public bool Unknown;
+      // The body calls something the game marks as one that changes its state, which runs the map's own handlers (a trigger's
+      // action, a death reaction) before it returns.
+      public bool ReachesGame;
     }
 
     private sealed class HeldInfo {
@@ -79,6 +82,8 @@ namespace CSharpLua {
     private sealed class Index {
       public readonly Dictionary<string, List<(IdentifierNameSyntax Node, SemanticModel Model)>> Names = new();
       public readonly Dictionary<string, List<ISymbol>> DelegateTargets = new();
+      // The delegate types that the code gives to such a call (an Action given to a trigger or a timer).
+      public readonly HashSet<string> GameHandlerTypes = new();
     }
 
     private readonly LuaSyntaxGenerator generator_;
@@ -151,6 +156,18 @@ namespace CSharpLua {
       }
       return true;
     }
+    private const string GameHandlers = "#game";
+
+    // A member the game marks, by the name of the attribute: the compiler holds no list of the game's functions.
+    private static bool ReachesGame(IMethodSymbol method) {
+      foreach (var attribute in method.GetAttributes()) {
+        if (attribute.AttributeClass?.Name == "ChangesStateAttribute") {
+          return true;
+        }
+      }
+      return false;
+    }
+
     private bool Walk(Facts body, Func<Op, bool, bool> match, Func<Facts, bool> unknown, Func<ISymbol, bool> followCallee, Func<string, bool> followDelegates) {
       var visited = new HashSet<ISymbol>(SymbolEqualityComparer.Default);
       var visitedDelegates = new HashSet<string>();
@@ -171,6 +188,19 @@ namespace CSharpLua {
             foreach (var unit in Expand(callee)) {
               if (visited.Add(unit)) {
                 queue.Enqueue(GetFacts(unit));
+              }
+            }
+          }
+        }
+        if (facts.ReachesGame && followDelegates(GameHandlers) && visitedDelegates.Add(GameHandlers)) {
+          foreach (var delegateType in index_.Value.GameHandlerTypes) {
+            if (index_.Value.DelegateTargets.TryGetValue(delegateType, out var targets)) {
+              foreach (var target in targets) {
+                foreach (var unit in Expand(target)) {
+                  if (visited.Add(unit)) {
+                    queue.Enqueue(GetFacts(unit));
+                  }
+                }
               }
             }
           }
@@ -284,17 +314,30 @@ namespace CSharpLua {
                 && generator_.IsFromCode(method)) {
                 var converted = identifier.Parent is MemberAccessExpressionSyntax access && access.Name == identifier ? access : (ExpressionSyntax)identifier;
                 AddDelegateTarget(index, model.GetTypeInfo(converted).ConvertedType, method.OriginalDefinition);
+                AddGameHandler(index, converted, model);
               }
               break;
             case AnonymousFunctionExpressionSyntax lambda:
               if (model.GetSymbolInfo(lambda).Symbol is IMethodSymbol lambdaSymbol) {
                 AddDelegateTarget(index, model.GetTypeInfo(lambda).ConvertedType, lambdaSymbol);
+                AddGameHandler(index, lambda, model);
               }
               break;
           }
         }
       }
       return index;
+    }
+
+    // A lambda or method group given straight to a call the game marks is a handler of the game.
+    private static void AddGameHandler(Index index, ExpressionSyntax function, SemanticModel model) {
+      if (function.Parent is ArgumentSyntax { Parent: ArgumentListSyntax { Parent: InvocationExpressionSyntax invocation } }
+        && model.GetSymbolInfo(invocation).Symbol is IMethodSymbol callee && ReachesGame(callee)) {
+        var key = GetDelegateKey(model.GetTypeInfo(function).ConvertedType);
+        if (key != null) {
+          index.GameHandlerTypes.Add(key);
+        }
+      }
     }
 
     private static bool IsInvoked(IdentifierNameSyntax identifier) {
@@ -473,6 +516,9 @@ namespace CSharpLua {
         }
         facts.Unknown = true;
         return;
+      }
+      if (ReachesGame(method)) {
+        facts.ReachesGame = true;
       }
       if (method.MethodKind is MethodKind.DelegateInvoke) {
         var key = GetDelegateKey(method.ContainingType);
