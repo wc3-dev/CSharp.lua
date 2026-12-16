@@ -41,6 +41,35 @@ local function getEnumerator(this)
   return setmetatable({ span = this, index = -1, length = this:getLength() }, SpanEnumerator)
 end
 
+-- The text of a span, as .NET writes it: a span of char is its characters, any other is System.ReadOnlySpan<Int32>[2]. The
+-- value may be a span, an array given as one (a span of a whole array is the array) or a string (the same of text).
+local function spanToString(this, kind)
+  if type(this) == "string" then
+    return this
+  end
+  local T = this.__genericT__
+  local n = this.getLength and this:getLength() or 0
+  if n < 0 then
+    n = 0
+  end
+  if T == System.Char then
+    if n == 0 then
+      return ""
+    end
+    local str = this._str
+    if str then
+      return str:sub(this._min + 1, this._max + 1)
+    end
+    local t = {}
+    for i = 0, n - 1 do
+      t[i + 1] = System.Char.ToString(this:get(i))
+    end
+    return table.concat(t)
+  end
+  return "System." .. kind .. "<" .. (T and T.__name__ and T.__name__:match("[^.]*$") or "") .. ">[" .. n .. "]"
+end
+System.spanToString = spanToString
+
 local ReadOnlySpan = {
   GetEnumerator = getEnumerator,
   __ctor__ = function (this, input, ...)
@@ -129,6 +158,9 @@ local ReadOnlySpan = {
     end
     local ctor = System.ReadOnlySpan(this.__genericT__)
     return ctor(this._str or this._array, newMin, newMax - newMin + 1)
+  end,
+  ToString = function (this)
+    return spanToString(this, "ReadOnlySpan")
   end,
   ToArray = function (this)
     local len = this:getLength()

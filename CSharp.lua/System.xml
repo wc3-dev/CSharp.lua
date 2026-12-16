@@ -385,6 +385,7 @@ limitations under the License.
       <class name="ValueTuple`8" Name="System.ValueTuple" />
       <class name="Span`1" Name="System.Span">
         <!-- A span of part of an array: its start and length are kept. -->
+        <method name="ToString" ArgCount="0" Template="System.spanToString({this}, &quot;Span&quot;)" />
         <method name=".ctor" ArgCount="3" Template="{class}({0}, {1}, {2})" />
         <method name=".ctor" Template="{0}" />
         <method name="op_Implicit" ArgCount="1" Name="ctorArray" />
@@ -395,6 +396,7 @@ limitations under the License.
       </class>
       <class name="ReadOnlySpan`1" Name="System.ReadOnlySpan">
         <!-- A span of part of an array: its start and length are kept. -->
+        <method name="ToString" ArgCount="0" Template="System.spanToString({this}, &quot;ReadOnlySpan&quot;)" />
         <method name=".ctor" ArgCount="3" Template="{class}({0}, {1}, {2})" />
         <method name=".ctor" Template="{0}" />
         <method name="op_Implicit" ArgCount="1" Name="ctorArray" />
