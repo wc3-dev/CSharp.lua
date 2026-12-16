@@ -49,4 +49,3 @@ class Program {
     IHas h = new Leaf(); Console.WriteLine(h.Name + h.Count2);
   }
 }
-

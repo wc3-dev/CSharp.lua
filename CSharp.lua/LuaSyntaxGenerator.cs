@@ -2833,6 +2833,3 @@ namespace CSharpLua {
     #endregion
   }
 }
-
-
-

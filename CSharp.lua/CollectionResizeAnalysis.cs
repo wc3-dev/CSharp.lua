@@ -774,12 +774,3 @@ namespace CSharpLua {
     }
   }
 }
-
-
-
-
-
-
-
-
-

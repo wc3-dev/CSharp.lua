@@ -3021,5 +3021,3 @@ namespace CSharpLua {
     }
   }
 }
-
-
