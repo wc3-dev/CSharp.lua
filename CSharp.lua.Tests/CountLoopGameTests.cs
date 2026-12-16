@@ -11,12 +11,12 @@ namespace CSharpLua.Tests {
   /// </summary>
   [TestClass]
   public class CountLoopGameTests {
-    private const string Prelude = "local handler\nfunction OnDeath(h) handler = h end\nfunction KillUnit(u) if handler then handler(u) end end\nfunction GetName(u) return u.Name end\n";
+    private const string Prelude = "local handler, cond\nfunction OnDeath(h) handler = h end\nfunction KillUnit(u) if handler then handler(u) end if cond then cond() end end\nfunction GetName(u) return u.Name end\nfunction Condition(f) return f end\nfunction TriggerAddCondition(c) cond = c end\n";
 
     [TestMethod]
     public void TestALoopThatReachesTheGameReadsTheBoundOnEveryPass() {
-      var output = GameScript.RunAfter(Prelude, "CountLoopGame", "ChangesStateAttribute", "Unit", "Natives", "Wrapper", "Prog2", "Program");
-      Assert.AreEqual("2 2 2 2 abcd 4\n", output);
+      var output = GameScript.RunAfter(Prelude, "CountLoopGame", "ChangesStateAttribute", "Unit", "Natives", "Wrapper", "Prog2", "Prog3", "Program");
+      Assert.AreEqual("2 2 2 2 abcd 4 2\n", output);
 
       var lua = GameLuaOutput.Compile("CountLoopGame");
       var forms = Regex.Split(lua, @"\n\s+(?=G\d = function)")
