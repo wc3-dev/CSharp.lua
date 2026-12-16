@@ -13,5 +13,12 @@ namespace CSharpLua.Tests {
       var output = GameScript.Run("AbstractPropertyReads", "Program", "Shape", "Square", "Plain");
       Assert.AreEqual("square square 4 4 red 50\nplain plain 0 0 grey 5\n", output);
     }
+    /// <summary>The relatives: a get/set pair and a protected setter, an abstract property through a lambda, a local function, a switch, ?., a property pattern, a compound assignment, an abstract property of a base class reached through an intermediate abstract class and an interface.</summary>
+    [TestMethod]
+    public void TestAbstractPropertiesInEveryFormOfRead() {
+      var output = GameScript.Run("AbstractPropertyForms", "Program", "IHas", "Base", "Impl", "Mid", "Leaf");
+      Assert.AreEqual("6 6 4 1 11 N True l!m! null 1 Truebig 2\n18 18 10 2 3 9MID False lm  1 Falsebig 2\n3 36\n9mid9\n", output);
+    }
   }
 }
+
