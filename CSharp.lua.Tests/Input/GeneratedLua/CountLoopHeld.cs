@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+class Holder { public readonly List<int> Items = new List<int> { 1, 2, 3 }; public void Grow(int n) { Items.Add(n); } }
 class Prog2 {
   readonly List<int> own = new List<int>();
   readonly List<int> other = new List<int>();
@@ -23,6 +24,7 @@ class Prog2 {
   public string G9() { own.Clear(); own.Add(1); var n = 0; for (int i = 0; i < own.Count; i++) { Grow(); n++; } return n + ""; }
   void Grow() { if (own.Count < 4) own.Add(0); }
   public string G10() { own.Clear(); own.Add(1); var n = 0; Action grow = Grow; for (int i = 0; i < own.Count; i++) { grow(); n++; } return n + ""; }
-  public string All() { return G1()+" "+G2()+" "+G3(new List<int>{1,2})+" "+G4(new List<int>{1,2})+" "+G5()+" "+G6(new List<int>{1,2})+" "+G7()+" "+G8(new List<int>{1})+" "+G9()+" "+G10(); }
+  public string G11() { var h = new Holder(); var n = 0; for (int i = 0; i < h.Items.Count; i++) { n++; if (i < 3) h.Grow(i); } return n + ""; }
+  public string All() { return G1()+" "+G2()+" "+G3(new List<int>{1,2})+" "+G4(new List<int>{1,2})+" "+G5()+" "+G6(new List<int>{1,2})+" "+G7()+" "+G8(new List<int>{1})+" "+G9()+" "+G10()+" "+G11(); }
 }
 class Program { public static void Main() { Console.WriteLine(new Prog2().All()); } }

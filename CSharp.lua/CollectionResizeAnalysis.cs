@@ -569,7 +569,8 @@ namespace CSharpLua {
       while (expression is ParenthesizedExpressionSyntax parenthesized) {
         expression = parenthesized.Expression;
       }
-      if (expression is MemberAccessExpressionSyntax { Expression: ThisExpressionSyntax } access) {
+      // this.items, other.items and Type.items are the member items read through something.
+      if (expression is MemberAccessExpressionSyntax access && (access.Expression is ThisExpressionSyntax || model.GetSymbolInfo(access).Symbol is IFieldSymbol or IPropertySymbol)) {
         expression = access.Name;
       }
       if (expression is IdentifierNameSyntax) {

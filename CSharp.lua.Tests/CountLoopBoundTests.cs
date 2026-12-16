@@ -45,8 +45,8 @@ namespace CSharpLua.Tests {
     /// </summary>
     [TestMethod]
     public void TestACollectionNothingElseReachesKeepsItsNumericLoop() {
-      var output = GameScript.Run("CountLoopHeld", "Prog2", "Program");
-      Assert.AreEqual("2 2 23 24 5 2 2 5 4 4\n", output);
+      var output = GameScript.Run("CountLoopHeld", "Holder", "Prog2", "Program");
+      Assert.AreEqual("2 2 23 24 5 2 2 5 4 4 6\n", output);
 
       var lua = GameLuaOutput.Compile("CountLoopHeld");
       var forms = Regex.Split(lua, @"\n\s+(?=(?:Replace|G\d+) = function)")
@@ -54,7 +54,7 @@ namespace CSharpLua.Tests {
         .Select(i => Regex.Match(i, @"^\w+").Value + " " + (Regex.IsMatch(i, @"\n\s+for \w+ = ") ? "numeric" : Regex.IsMatch(i, @"\n\s+while \w+ < #") ? "while" : "none"))
         .ToArray();
       var expected = new[] {
-        "Replace numeric", "G1 numeric", "G2 none", "G3 numeric", "G4 numeric", "G5 while", "G6 numeric", "G7 while", "G8 while", "G9 while", "G10 while",
+        "Replace numeric", "G1 numeric", "G2 none", "G3 numeric", "G4 numeric", "G5 while", "G6 numeric", "G7 while", "G8 while", "G9 while", "G10 while", "G11 while",
       };
       CollectionAssert.AreEqual(expected, forms);
     }  }
