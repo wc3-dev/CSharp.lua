@@ -3566,7 +3566,7 @@ namespace CSharpLua {
         if (symbol.IsPrivate() && !CurTypeSymbol.IsContainsInternalSymbol(symbol)) {
           generator_.AddForcePublicSymbol(symbol);
           var usingStaticType = GetTypeName(symbol.ContainingType);
-          return usingStaticType.MemberAccess(identifierName);
+          identifierExpression.Update(usingStaticType, false);
         }
         return identifierExpression;
       }
@@ -6922,5 +6922,6 @@ namespace CSharpLua {
     }
   }
 }
+
 
 
