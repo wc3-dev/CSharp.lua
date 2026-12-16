@@ -2633,6 +2633,14 @@ namespace CSharpLua {
         if (symbol.ContainingType.SpecialType == SpecialType.System_Enum) {
           var receiver = GetEnumToStringReceiver(node, out var target);
           var enumTypeSymbol = semanticModel_.GetTypeInfo(receiver).Type;
+          // ((Enum)color).ToString(): the cast hides the type, which is the one cast; a value held as Enum has none to name.
+          while (enumTypeSymbol?.SpecialType == SpecialType.System_Enum && (receiver is ParenthesizedExpressionSyntax parenthesized ? parenthesized.Expression : receiver) is CastExpressionSyntax cast) {
+            receiver = cast.Expression;
+            enumTypeSymbol = semanticModel_.GetTypeInfo(receiver).Type;
+          }
+          if (enumTypeSymbol == null || !enumTypeSymbol.IsEnumType(out _, out _)) {
+            return false;
+          }
           // The receiver of e?.ToString() has the type of a nullable enum, though its value is never nil there.
           bool isNullable = false;
           if (enumTypeSymbol.IsEnumType(out var enumType, out bool isNullableEnum)) {
@@ -2640,6 +2648,13 @@ namespace CSharpLua {
             isNullable = isNullableEnum || node.Expression is MemberBindingExpressionSyntax;
           }
           result = BuildEnumToStringExpression(enumTypeSymbol, isNullable, target, receiver, GetEnumFormat(symbol, node));
+          return true;
+        } else if (symbol.ContainingType.SpecialType == SpecialType.System_Object && node.Expression is MemberAccessExpressionSyntax { Expression: var cast0 }
+          && (cast0 is ParenthesizedExpressionSyntax parenthesized0 ? parenthesized0.Expression : cast0) is CastExpressionSyntax cast1
+          && IsBoxType(semanticModel_.GetTypeInfo(cast1).Type) && semanticModel_.GetTypeInfo(cast1.Expression).Type is { } inner1
+          && inner1.IsEnumType(out var castEnum, out bool castNullable)) {
+          // ((object)color).ToString(): the cast is the one thing that hides the enum, so it is written as the enum's.
+          result = BuildEnumToStringExpression(castEnum, castNullable, cast1.Expression.AcceptExpression(this), cast1.Expression);
           return true;
         } else if (symbol.ContainingType.IsEnumType(out var enumTypeSymbol, out bool isNullable)) {
           var receiver = GetEnumToStringReceiver(node, out var target);
@@ -4258,13 +4273,16 @@ namespace CSharpLua {
         var expression = node.Arguments[i].Expression;
         var typeInfo = semanticModel_.GetTypeInfo(expression);
         ITypeSymbol valueType = null;
-        if (expression is CastExpressionSyntax cast && typeInfo.Type?.SpecialType == SpecialType.System_Object) {
+        if (expression is CastExpressionSyntax cast && IsBoxType(typeInfo.Type)) {
           valueType = semanticModel_.GetTypeInfo(cast.Expression).Type;
         } else if (typeInfo.ConvertedType?.SpecialType == SpecialType.System_Object) {
           valueType = typeInfo.Type;
         }
         if (valueType == null) {
           continue;
+        }
+        if (valueType.IsNullableType(out var nullableElement)) {
+          valueType = nullableElement;
         }
         if (valueType.SpecialType == SpecialType.System_Char) {
           arguments[i] = LuaIdentifierNameSyntax.System.MemberAccess("charText").Invocation(arguments[i]);
@@ -5256,12 +5274,26 @@ namespace CSharpLua {
       return call;
     }
 
+    // The types a char or an enum is boxed as when it is cast to one: object, Enum, ValueType and the interfaces it has.
+    private static bool IsBoxType(ITypeSymbol type) {
+      return type is { SpecialType: SpecialType.System_Object or SpecialType.System_Enum or SpecialType.System_ValueType }
+        || type is { TypeKind: TypeKind.Interface, ContainingNamespace: { Name: "System", ContainingNamespace.IsGlobalNamespace: true }, Name: "IComparable" or "IFormattable" or "IConvertible" };
+    }
+
+    private static bool IsCharOrEnum(ITypeSymbol type) {
+      if (type.IsNullableType(out var elementType)) {
+        type = elementType;
+      }
+      return type.SpecialType == SpecialType.System_Char || type.TypeKind == TypeKind.Enum;
+    }
+
     private LuaExpressionSyntax WrapStringConcatExpression(ExpressionSyntax expression, LuaExpressionSyntax format = null, LuaExpressionSyntax alignment = null) {
       // "x" + (object)c: the box of a char or an enum names it, as the char or enum does; in Lua the box is the number, so
       // the text is made as the char's or the enum's.
+      // The same for a cast to Enum, IComparable and the like, and of a nullable enum or char.
       while ((expression is ParenthesizedExpressionSyntax parenthesized ? parenthesized.Expression : expression) is CastExpressionSyntax cast
-        && semanticModel_.GetTypeInfo(cast).Type?.SpecialType == SpecialType.System_Object
-        && semanticModel_.GetTypeInfo(cast.Expression).Type is { } inner && (inner.SpecialType == SpecialType.System_Char || inner.TypeKind == TypeKind.Enum)) {
+        && IsBoxType(semanticModel_.GetTypeInfo(cast).Type)
+        && semanticModel_.GetTypeInfo(cast.Expression).Type is { } inner && IsCharOrEnum(inner)) {
         expression = cast.Expression;
       }
       ITypeSymbol typeInfo = semanticModel_.GetTypeInfo(expression).Type;
