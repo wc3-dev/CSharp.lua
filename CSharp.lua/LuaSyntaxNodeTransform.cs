@@ -5370,9 +5370,24 @@ namespace CSharpLua {
     }
 
     private LuaExpressionSyntax BuildStringConcatExpression(ExpressionSyntax leftNode, ExpressionSyntax rightNode) {
-      var left = WrapStringConcatExpression(leftNode);
-      var right = WrapStringConcatExpression(rightNode);
+      // A null written as a side of a + that makes text is the empty text: it has no type, and the core cannot name one for it.
+      var left = IsNullLiteral(leftNode) ? new LuaStringLiteralExpressionSyntax(string.Empty) : WrapStringConcatExpression(leftNode);
+      var right = IsNullLiteral(rightNode) ? new LuaStringLiteralExpressionSyntax(string.Empty) : WrapStringConcatExpression(rightNode);
+      // Text joined with nothing is the text, when it is already made by a join or a literal.
+      if (right is LuaStringLiteralExpressionSyntax { Text: "" } && (left is LuaStringLiteralExpressionSyntax || left is LuaBinaryExpressionSyntax { OperatorToken: LuaSyntaxNode.Tokens.Concatenation })) {
+        return left;
+      }
+      if (left is LuaStringLiteralExpressionSyntax { Text: "" } && (right is LuaStringLiteralExpressionSyntax || right is LuaBinaryExpressionSyntax { OperatorToken: LuaSyntaxNode.Tokens.Concatenation })) {
+        return right;
+      }
       return left.Binary(LuaSyntaxNode.Tokens.Concatenation, right);
+    }
+
+    private static bool IsNullLiteral(ExpressionSyntax expression) {
+      while (expression is ParenthesizedExpressionSyntax parenthesized) {
+        expression = parenthesized.Expression;
+      }
+      return expression.IsKind(SyntaxKind.NullLiteralExpression);
     }
 
     private LuaExpressionSyntax BuildBinaryInvokeExpression(BinaryExpressionSyntax node, LuaExpressionSyntax name) {
@@ -6907,4 +6922,5 @@ namespace CSharpLua {
     }
   }
 }
+
 
