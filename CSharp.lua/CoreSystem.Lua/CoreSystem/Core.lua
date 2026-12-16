@@ -314,6 +314,12 @@ end
 local function defCore(name, kind, cls, generic)
   cls = cls or {}
   cls.__name__ = name
+  -- A type the compiler named otherwise in Lua (class __index is __index_) shows its own name, which it keeps in __shown__.
+  local shown = cls.__shown__
+  if shown then
+    cls.__shown__ = nil
+    cls.__name__ = shown
+  end
   cls.__assembly__ = assembly
   if not generic then
     set(name, cls)
@@ -1952,15 +1958,21 @@ function System.import(f)
 end
 
 local namespace
-local function defIn(kind, name, f)
-  local namespaceName, isClass = namespace[1], namespace[2]
+local function defIn(kind, name, f, shown)
+  local namespaceName, isClass, shownPath = namespace[1], namespace[2], namespace[3]
+  -- The path as the code names the types: a type the compiler renamed (class __index is __index_) has its own name.
+  local shownName = shown or name
   if #namespaceName > 0 then
     name = namespaceName .. (isClass and "+" or ".") .. name
+    shownName = (shownPath or namespaceName) .. (isClass and "+" or ".") .. shownName
   end
   assert(modules[name] == nil, name)
-  namespace[1], namespace[2] = name, kind == "C" or kind == "S"
+  namespace[1], namespace[2], namespace[3] = name, kind == "C" or kind == "S", shownName
   local t = f(assembly, global)
-  namespace[1], namespace[2] = namespaceName, isClass
+  if shownName ~= name then
+    t.__shown__ = shownName
+  end
+  namespace[1], namespace[2], namespace[3] = namespaceName, isClass, shownPath
   modules[isClass and name:gsub("+", ".") or name] = function()
     return def(name, kind, t)
   end
@@ -1970,9 +1982,9 @@ namespace = {
   "",
   false,
   __index = false,
-  class = function(name, f) defIn("C", name, f) end,
-  struct = function(name, f) defIn("S", name, f) end,
-  interface = function(name, f) defIn("I", name, f) end,
+  class = function(name, f, shown) defIn("C", name, f, shown) end,
+  struct = function(name, f, shown) defIn("S", name, f, shown) end,
+  interface = function(name, f, shown) defIn("I", name, f, shown) end,
   enum = function(name, f) defIn("E", name, f) end,
   namespace = function(name, f)
     local namespaceName = namespace[1]
