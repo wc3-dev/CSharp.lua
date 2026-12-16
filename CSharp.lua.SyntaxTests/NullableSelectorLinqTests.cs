@@ -46,6 +46,11 @@ H.T("direct empty", () => new List<int?>().Max());
 H.T("direct", () => new List<int?> { null, 3, 9, null }.Min());
 H.T("int empty", () => none.Max(x => x.Level));
 H.T("int empty min", () => none.Min(x => x.Level));
+H.T("named max", () => none.Max(selector: x => x.NL));
+H.T("named min", () => some.Min(selector: x => x.NL));
+H.T("named select", () => string.Join(",", some.Select(selector: x => x.Level)));
+H.T("named where", () => some.Where(predicate: x => x.Level > 2).Count());
+H.T("named sum", () => some.Sum(selector: x => x.Level));
 """, Helpers);
     }
 

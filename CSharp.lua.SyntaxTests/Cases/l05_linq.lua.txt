@@ -54,8 +54,7 @@ apple 5 bob,cat,apple
 # T25
 2 2 2 2 3
 # T26
-#! T26 NoElements
-T26 EXC
+2 5 0 
 # T27
 1-2-3 6
 # T28

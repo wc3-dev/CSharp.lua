@@ -16,6 +16,9 @@ record B(int Y) : IEquatable<bool> { public bool Equals(bool other) => other == 
 record D(int Y, int Z) : R(Y) { }
 record struct RS(int X) : IEquatable<int> { public bool Equals(int other) => X == other; }
 record P(int X);
+class C : IEquatable<C>, IEquatable<int> { public int V; public bool Equals(C o) => o != null && V == o.V; public bool Equals(int o) => V == o; public override bool Equals(object o) => o is C c && Equals(c); public override int GetHashCode() => V; }
+class C2 : IEquatable<int>, IEquatable<string> { public int V; public bool Equals(int o) => V == o; public bool Equals(string o) => V.ToString() == o; }
+class C3 : IEquatable<int> { public int V; public bool Equals(int o) => V == o; }
 """;
 
     [TestMethod]
@@ -61,6 +64,24 @@ object o = new P(1);
 Console.WriteLine(o.Equals(new P(1)));
 Console.WriteLine(o.Equals(new P(2)));
 Console.WriteLine(o.Equals(5));
+var c1 = new C { V = 1 }; var c2 = new C { V = 1 };
+IEquatable<C> ec = c1;
+Console.WriteLine(ec.Equals(c2));
+Console.WriteLine(ec.Equals(new C { V = 2 }));
+Console.WriteLine(ec.Equals(null));
+IEquatable<int> eci = c1;
+Console.WriteLine(eci.Equals(1));
+Console.WriteLine(eci.Equals(2));
+Console.WriteLine(c1.Equals(2));
+Console.WriteLine(c1.Equals(c2));
+Console.WriteLine(c1.Equals((object)c2));
+Console.WriteLine(new HashSet<C> { c1 }.Contains(c2));
+var d = new C2 { V = 3 };
+Console.WriteLine(d.Equals(3));
+Console.WriteLine(d.Equals("3"));
+Console.WriteLine(((IEquatable<int>)d).Equals(3));
+Console.WriteLine(((IEquatable<string>)d).Equals("4"));
+Console.WriteLine(((IEquatable<int>)new C3 { V = 4 }).Equals(4));
 """, Records);
     }
   }
