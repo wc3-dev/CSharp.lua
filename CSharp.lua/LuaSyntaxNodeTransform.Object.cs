@@ -231,11 +231,34 @@ namespace CSharpLua {
 
     public override LuaSyntaxNode VisitAnonymousObjectCreationExpression(AnonymousObjectCreationExpressionSyntax node) {
       var table = new LuaTableExpression();
+      // The members' names in the order written, which a Lua table does not keep and ToString shows; a char (:c) or an
+      // enum (:e, its type given after) is a number there, so its kind is kept with the name.
+      var shape = new System.Text.StringBuilder();
+      var enums = new List<LuaExpressionSyntax>();
       foreach (var initializer in node.Initializers) {
         var item = initializer.Accept<LuaKeyValueTableItemSyntax>(this);
         table.Items.Add(item);
+        if (shape.Length > 0) {
+          shape.Append(',');
+        }
+        shape.Append(semanticModel_.GetDeclaredSymbol(initializer)?.Name ?? initializer.NameEquals?.Name.Identifier.ValueText);
+        var type = semanticModel_.GetTypeInfo(initializer.Expression).Type;
+        if (type != null && type.IsNullableType(out var elementType)) {
+          type = elementType;
+        }
+        if (type?.SpecialType == SpecialType.System_Char) {
+          shape.Append(":c");
+        } else if (type != null && type.IsEnumType(out var enumType, out _)) {
+          AddExportEnum(enumType);
+          shape.Append(":e");
+          enums.Add(GetTypeShortName(enumType));
+        }
       }
-      return LuaIdentifierNameSyntax.AnonymousType.Invocation(table);
+      var invocation = LuaIdentifierNameSyntax.AnonymousType.Invocation(table, new LuaStringLiteralExpressionSyntax(shape.ToString()));
+      foreach (var enumName in enums) {
+        invocation.AddArgument(enumName);
+      }
+      return invocation;
     }
 
     public override LuaSyntaxNode VisitImplicitObjectCreationExpression(ImplicitObjectCreationExpressionSyntax node) {
