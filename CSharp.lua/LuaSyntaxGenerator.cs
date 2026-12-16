@@ -793,6 +793,18 @@ namespace CSharpLua {
       return allTypes;
     }
 
+    // Whether a base or an interface of container is nested within it, as type or inside type (Door : Door.IOpen, Door : Door.Mid.IOpen).
+    private static bool IsNestedSuperOf(INamedTypeSymbol container, INamedTypeSymbol type) {
+      foreach (var super in container.Interfaces.Prepend(container.BaseType)) {
+        for (var i = super?.OriginalDefinition; i != null; i = i.ContainingType) {
+          if (i.EQ(type.OriginalDefinition)) {
+            return true;
+          }
+        }
+      }
+      return false;
+    }
+
     // The types, then the types they depend on, then theirs, and so on; null when the depends go round without end.
     private List<List<INamedTypeSymbol>> GetDependOrder(bool isImportDepend) {
       const int kMaxLoopCount = 10000;
@@ -802,7 +814,9 @@ namespace CSharpLua {
         HashSet<INamedTypeSymbol> parentTypes = new HashSet<INamedTypeSymbol>(SymbolEqualityComparer.Default);
         var lastTypes = typesList.Last();
         foreach (var type in lastTypes) {
-          if (type.ContainingType != null) {
+          // A type that is a base or an interface of the type it is declared in (Door : Door.IOpen) comes before it, which the
+          // containing type would turn round: the containing type then takes over the table that holds the nested one.
+          if (type.ContainingType != null && !IsNestedSuperOf(type.ContainingType, type)) {
             AddSuperTypeTo(parentTypes, type, type.ContainingType);
           }
 
@@ -2819,5 +2833,6 @@ namespace CSharpLua {
     #endregion
   }
 }
+
 
 

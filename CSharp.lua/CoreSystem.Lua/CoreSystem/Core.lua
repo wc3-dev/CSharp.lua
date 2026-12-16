@@ -126,7 +126,15 @@ local function set(className, cls)
       starIndex = pos + 1
     else
       if cls then
-        assert(rawget(scope, name) == nil, className)
+        local held = rawget(scope, name)
+        if held ~= nil then
+          -- The table a nested type was set in before its containing type was (Door : Door.IOpen, where IOpen is made first):
+          -- the type takes over what it holds.
+          assert(type(held) == "table" and rawget(held, "__name__") == nil and cls ~= held, className)
+          for k, v in pairs(held) do
+            cls[k] = v
+          end
+        end
         rawset(scope, name, cls)
         return cls
       else
