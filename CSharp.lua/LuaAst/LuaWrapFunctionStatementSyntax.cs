@@ -21,8 +21,16 @@ namespace CSharpLua.LuaAst {
     public LuaExpressionStatementSyntax Statement { get; private set; }
     private readonly LuaFunctionExpressionSyntax function_ = new();
 
+    private LuaInvocationExpressionSyntax invocation_;
+
+    // A third argument of the call: the name the code gave the type, where Lua has another.
+    internal void AddShownName(string name) {
+      invocation_.AddArgument(new LuaStringLiteralExpressionSyntax(name));
+    }
+
     protected void UpdateIdentifiers(LuaIdentifierNameSyntax name, LuaIdentifierNameSyntax target, LuaIdentifierNameSyntax memberName, LuaIdentifierNameSyntax parameter = null) {
       var invoke = target.MemberAccess(memberName).Invocation();
+      invocation_ = invoke;
       invoke.AddArgument(new LuaStringLiteralExpressionSyntax(name));
       invoke.AddArgument(function_);
       if (parameter != null) {

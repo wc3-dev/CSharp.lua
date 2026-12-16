@@ -665,6 +665,9 @@ namespace CSharpLua {
     }
 
     private INamedTypeSymbol VisitTypeDeclaration(INamedTypeSymbol typeSymbol, TypeDeclarationSyntax node, LuaTypeDeclarationSyntax typeDeclaration) {
+      if (typeSymbol.TypeParameters.Length == 0 && generator_.GetTypeDeclarationName(typeSymbol).ValueText != typeSymbol.Name) {
+        typeDeclaration.AddShownName(typeSymbol.Name);
+      }
       ForcePublicStaticsNamedThroughOtherTypeArguments(typeSymbol, node);
       if (node.Modifiers.IsPartial()) {
         if (typeSymbol.DeclaringSyntaxReferences.Length > 1) {
