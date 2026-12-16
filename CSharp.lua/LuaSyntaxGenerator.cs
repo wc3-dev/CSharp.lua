@@ -708,6 +708,18 @@ namespace CSharpLua {
       }
     }
 
+    private StructMutationAnalysis structMutation_;
+    private readonly object structMutationLock_ = new();
+
+    // Which structs of the code are changed in place, so that a copy that C# makes and Lua does not is made.
+    internal StructMutationAnalysis StructMutation {
+      get {
+        lock (structMutationLock_) {
+          return structMutation_ ??= new StructMutationAnalysis(this);
+        }
+      }
+    }
+
     internal IEnumerable<SyntaxTree> GetSyntaxTrees() => compilation_.SyntaxTrees;
 
     // Every type the code declares, nested ones too.

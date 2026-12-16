@@ -2691,7 +2691,7 @@ namespace CSharpLua {
                 var temp = writtenOrder.Hold(GetTempIdentifier(), memberAccessExpression.Expression.AcceptExpression(this));
                 argumentExpressions.Add(() => temp);
               } else if (memberAccessExpression != null) {
-                argumentExpressions.Add(() => memberAccessExpression.Expression.AcceptExpression(this));
+                argumentExpressions.Add(() => CloneElementsOfCopy(symbol, memberAccessExpression.Expression, memberAccessExpression.Expression.AcceptExpression(this)));
               } else {
                 Contract.Assert(kind == SyntaxKind.MemberBindingExpression);
                 argumentExpressions.Add(() => conditionalTemps_.Peek());
@@ -2854,6 +2854,14 @@ namespace CSharpLua {
       // A function written in place and called (new Func<int>(() => v)()) is read as a value only in brackets.
       if (expression is LuaFunctionExpressionSyntax) {
         expression = expression.Parenthesized();
+      }
+      if (symbol != null && expression is LuaMemberAccessExpressionSyntax luaAccess && node.Expression is MemberAccessExpressionSyntax access) {
+        if (symbol.MethodKind == MethodKind.Ordinary && generator_.StructMutation.ChangesThis(symbol) && IsStructTemporary(access.Expression)) {
+          // list[0].Move(), First().Move(), a foreach variable's Move(): C# changes a copy.
+          luaAccess.UpdateExpression(BuildValueTypeClone(symbol.ContainingType, luaAccess.Expression));
+        } else {
+          luaAccess.UpdateExpression(CloneElementsOfCopy(symbol, access.Expression, luaAccess.Expression));
+        }
       }
       var invocation = CheckInvocationExpression(symbol, expression);
       invocation.AddArguments(arguments);
@@ -3776,7 +3784,7 @@ namespace CSharpLua {
         ? name
         : new LuaInvocationExpressionSyntax(LuaIdentifierNameSyntax.DelegateMake, target, name);
       CheckDelegateBind(symbol, node, ref nameExpression);
-      return nameExpression;
+      return CloneStructParameters(symbol, nameExpression);
     }
 
     private LuaExpressionSyntax BuildDelegateNameExpression(IMethodSymbol symbol, LuaExpressionSyntax name, CSharpSyntaxNode node) {
