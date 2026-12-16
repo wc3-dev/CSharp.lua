@@ -565,6 +565,48 @@ namespace CSharpLua {
       return false;
     }
 
+    // The Lua type of a value of the parameter's type, where it tells it from a record (a table).
+    private static string GetLuaTypeOfPlainValue(ITypeSymbol type) {
+      if (type.IsNullableType(out var elementType)) {
+        type = elementType;
+      }
+      if (type.TypeKind == TypeKind.Enum) {
+        return "number";
+      }
+      return type.SpecialType switch {
+        SpecialType.System_Boolean => "boolean",
+        SpecialType.System_String => "string",
+        SpecialType.System_Char or SpecialType.System_SByte or SpecialType.System_Byte or SpecialType.System_Int16 or SpecialType.System_UInt16
+          or SpecialType.System_Int32 or SpecialType.System_UInt32 or SpecialType.System_Int64 or SpecialType.System_UInt64
+          or SpecialType.System_Single or SpecialType.System_Double or SpecialType.System_Decimal => "number",
+        _ => null,
+      };
+    }
+
+    // A record that has an Equals of its own for another type (IEquatable<int>) gives it another name than Equals, which is the
+    // record's own, the core's, and an interface call on IEquatable<T> names Equals whichever T it is. So Equals tells them by the
+    // Lua type of its argument: a number, a string or a bool to the method, the rest to the record's.
+    private void BuildRecordEqualsOfOtherTypes(INamedTypeSymbol typeSymbol, LuaTypeDeclarationSyntax typeDeclaration) {
+      var others = typeSymbol.GetMembers("Equals").OfType<IMethodSymbol>().Where(i => i is { IsImplicitlyDeclared: false, IsOverride: false, IsStatic: false, MethodKind: MethodKind.Ordinary, Parameters.Length: 1 }
+        && !i.Parameters[0].Type.EQ(typeSymbol) && i.Parameters[0].Type.SpecialType != SpecialType.System_Object && GetLuaTypeOfPlainValue(i.Parameters[0].Type) != null).ToList();
+      if (others.Count == 0) {
+        return;
+      }
+      var function = new LuaFunctionExpressionSyntax();
+      var other = (LuaIdentifierNameSyntax)"other";
+      function.AddParameter(LuaIdentifierNameSyntax.This);
+      function.AddParameter(other);
+      foreach (var method in others) {
+        var isType = new LuaInvocationExpressionSyntax((LuaIdentifierNameSyntax)"type", other).Binary(LuaSyntaxNode.Tokens.EqualsEquals, new LuaStringLiteralExpressionSyntax(GetLuaTypeOfPlainValue(method.Parameters[0].Type)));
+        var statement = new LuaIfStatementSyntax(isType);
+        statement.Body.AddStatement(new LuaReturnStatementSyntax(LuaIdentifierNameSyntax.This.MemberAccess(GetMemberName(method), true).Invocation(other)));
+        function.AddStatement(statement);
+      }
+      var core = LuaIdentifierNameSyntax.System.MemberAccess(typeSymbol.IsValueType ? "RecordValueType" : "RecordType").MemberAccess("Equals");
+      function.AddStatement(new LuaReturnStatementSyntax(core.Invocation(LuaIdentifierNameSyntax.This, other)));
+      typeDeclaration.AddMethod("Equals", function, false);
+    }
+
     private static bool IsPrintedRecordMember(ISymbol member) {
       if (member.IsStatic || member.DeclaredAccessibility != Accessibility.Public) {
         return false;
@@ -617,6 +659,8 @@ namespace CSharpLua {
         kindsFunction.AddStatement(new LuaReturnStatementSyntax(kindExpressions));
         typeDeclaration.AddMethod(LuaIdentifierNameSyntax.RecordMemberKinds, kindsFunction, false);
       }
+
+      BuildRecordEqualsOfOtherTypes(typeSymbol, typeDeclaration);
 
       // A member given another name in Lua (one named like a key of the core, base or __index, which is settled once all
       // the code is read) is shown by its C# name: ToString reads the names from __memberNames__, which only such a record

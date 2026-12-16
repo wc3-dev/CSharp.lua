@@ -1457,6 +1457,10 @@ namespace CSharpLua {
       return false;
     }
 
+    private static bool IsImplicitRecordEquals(ISymbol symbol) {
+      return symbol is IMethodSymbol { IsImplicitlyDeclared: true, Name: "Equals" } && symbol.ContainingType.IsRecord;
+    }
+
     private int MemberSymbolComparison(ISymbol a, ISymbol b) {
       if (a.EQ(b)) {
         return 0;
@@ -1475,6 +1479,13 @@ namespace CSharpLua {
 
       if (!isFromCodeOfB) {
         return 1;
+      }
+
+      // A record's own Equals is the core's (System.RecordType), under the plain name: any other Equals of the record
+      // (IEquatable<int>) is numbered after it.
+      bool isRecordEqualsOfA = IsImplicitRecordEquals(a);
+      if (isRecordEqualsOfA != IsImplicitRecordEquals(b)) {
+        return isRecordEqualsOfA ? -1 : 1;
       }
 
       int countOfA = AllInterfaceImplementationsCount(a);
