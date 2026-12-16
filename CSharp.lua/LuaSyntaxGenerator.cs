@@ -2439,7 +2439,7 @@ namespace CSharpLua {
       }
 
       var properties = members.OfType<IPropertySymbol>();
-      if (IsInitFieldExists(properties, i => i.Type, node => ((PropertyDeclarationSyntax)node).Initializer?.Value)) {
+      if (IsInitFieldExists(properties, i => i.Type, node => (node as PropertyDeclarationSyntax)?.Initializer?.Value)) {
         return true;
       }
 
