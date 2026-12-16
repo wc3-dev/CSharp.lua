@@ -1,1 +1,1 @@
-System.AnonymousType
+{ X = 1, Y = s }
