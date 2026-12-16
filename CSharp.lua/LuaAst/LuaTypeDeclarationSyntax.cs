@@ -494,8 +494,21 @@ namespace CSharpLua.LuaAst {
       }
     }
 
+    private Dictionary<string, LuaExpressionSyntax> outerStaticTouches_;
+
+    // The outer type whose private static field this type reads by its bare name: its static function runs the outer's first.
+    internal void AddOuterStaticTouch(string key, LuaExpressionSyntax outerTypeName) {
+      outerStaticTouches_ ??= new Dictionary<string, LuaExpressionSyntax>();
+      outerStaticTouches_.TryAdd(key, outerTypeName);
+    }
+
     private void CheckStaticCtorFunction(LuaBlockSyntax body) {
       var statements = new List<LuaStatementSyntax>();
+      if (outerStaticTouches_ != null) {
+        foreach (var outer in outerStaticTouches_.Values) {
+          statements.Add(new LuaLocalVariableDeclaratorSyntax(LuaIdentifierNameSyntax.Placeholder, outer.MemberAccess(LuaIdentifierNameSyntax.StaticCtor)));
+        }
+      }
       statements.AddRange(staticInitStatements_);
       if (staticCtor_ != null) {
         statements.AddRange(staticCtor_.Function.Body.Statements);
