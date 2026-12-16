@@ -565,19 +565,58 @@ namespace CSharpLua {
       return false;
     }
 
+    private static bool IsPrintedRecordMember(ISymbol member) {
+      if (member.IsStatic || member.DeclaredAccessibility != Accessibility.Public) {
+        return false;
+      }
+      return member switch {
+        IFieldSymbol field => field.AssociatedSymbol == null && !field.IsConst && !field.IsImplicitlyDeclared,
+        IPropertySymbol property => !property.IsIndexer && !property.IsOverride && property.GetMethod != null,
+        _ => false,
+      };
+    }
+
+    // true for a char, the enum's name for an enum, the nullable of either too; null for any other.
+    private LuaExpressionSyntax GetRecordMemberKind(ISymbol member) {
+      var type = member is IPropertySymbol property ? property.Type : ((IFieldSymbol)member).Type;
+      if (type.IsNullableType(out var elementType)) {
+        type = elementType;
+      }
+      if (type.SpecialType == SpecialType.System_Char) {
+        return LuaIdentifierLiteralExpressionSyntax.True;
+      }
+      if (type.IsEnumType(out var enumType, out _)) {
+        AddExportEnum(enumType);
+        return GetTypeShortName(enumType);
+      }
+      return null;
+    }
+
     private void BuildRecordMembers(INamedTypeSymbol typeSymbol, LuaTypeDeclarationSyntax typeDeclaration) {
       // A record deriving from a record lists its base's members first, as C#'s PrintMembers writes them.
       var records = new List<INamedTypeSymbol>();
       for (var type = typeSymbol; type is { IsRecord: true } && generator_.IsFromCode(type); type = type.BaseType) {
         records.Insert(0, type);
       }
-      var properties = records.SelectMany(record => record.GetMembers().OfType<IPropertySymbol>().Skip(record.IsReferenceType ? 1 : 0));
-      var members = properties.GroupBy(i => i.Name).Select(i => (Name: i.Key, LuaName: GetMemberName(i.First()), Symbol: i.First())).ToList();
+      // ToString shows what C# does: the public instance fields, and the public readable properties that are no indexer and
+      // no override (the base's shows it), in the order declared; a static, a non-public member and a constant are left out.
+      var printed = records.SelectMany(record => record.GetMembers().Where(IsPrintedRecordMember));
+      var members = printed.GroupBy(i => i.Name).Select(i => (Name: i.Key, LuaName: GetMemberName(i.First()), Symbol: i.First())).ToList();
       var expressions = new List<LuaExpressionSyntax> { typeSymbol.Name.ToStringLiteral() };
       expressions.AddRange(members.Select(i => i.LuaName.ToStringLiteral()));
       var function = new LuaFunctionExpressionSyntax();
       function.AddStatement(new LuaReturnStatementSyntax(expressions));
       typeDeclaration.AddMethod(LuaIdentifierNameSyntax.RecordMembers, function, false);
+
+      // A char or an enum member is a number in Lua: its kind is listed so that ToString writes the letter or the name.
+      var kinds = members.Select(i => GetRecordMemberKind(i.Symbol)).ToList();
+      if (kinds.Any(i => i != null)) {
+        var kindExpressions = new List<LuaExpressionSyntax> { LuaIdentifierLiteralExpressionSyntax.False };
+        kindExpressions.AddRange(kinds.Select(i => i ?? LuaIdentifierLiteralExpressionSyntax.False));
+        var kindsFunction = new LuaFunctionExpressionSyntax();
+        kindsFunction.AddStatement(new LuaReturnStatementSyntax(kindExpressions));
+        typeDeclaration.AddMethod(LuaIdentifierNameSyntax.RecordMemberKinds, kindsFunction, false);
+      }
 
       // A member given another name in Lua (one named like a key of the core, base or __index, which is settled once all
       // the code is read) is shown by its C# name: ToString reads the names from __memberNames__, which only such a record
