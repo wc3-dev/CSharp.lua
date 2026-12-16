@@ -1733,6 +1733,7 @@ defCls("System.RecordType", {
   op_Inequality = recordNotEquals,
   GetHashCode = ValueType.GetHashCode,
   Equals = recordEquals,
+  EqualsObj = recordEquals,
   PrintMembers = recordPrintMembers,
   ToString = recordToString,
   Deconstruct = recordDeconstruct
@@ -1743,6 +1744,7 @@ defStc("System.RecordValueType", {
   op_Equality = recordEquals,
   op_Inequality = recordNotEquals,
   Equals = recordEquals,
+  EqualsObj = recordEquals,
   PrintMembers = recordPrintMembers,
   ToString = recordToString,
   Deconstruct = recordDeconstruct
