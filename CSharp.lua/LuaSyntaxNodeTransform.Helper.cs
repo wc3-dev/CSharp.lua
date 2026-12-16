@@ -1703,6 +1703,87 @@ namespace CSharpLua {
     }
 
     // A type parameter held to struct may be a number, which has no copy to make; the core's clone gives it back.
+    // The elements of a collection that is copied, copied as well, when they are structs the code changes in place: in Lua a copy of
+    // the collection holds the same tables, where in C# each element is a value of its own. A struct nothing changes is left shared.
+    private LuaExpressionSyntax CloneElements(LuaExpressionSyntax source, ITypeSymbol collectionType) {
+      ITypeSymbol element = collectionType switch {
+        IArrayTypeSymbol array => array.ElementType,
+        INamedTypeSymbol named => (named.IsGenericIEnumerableType() ? named : named.AllInterfaces.FirstOrDefault(i => i.IsGenericIEnumerableType()))?.TypeArguments[0],
+        _ => null,
+      };
+      if (element == null || !generator_.StructMutation.IsChanged(element)) {
+        return source;
+      }
+      var function = new LuaFunctionExpressionSyntax();
+      LuaIdentifierNameSyntax parameter = "x";
+      function.AddParameter(parameter);
+      function.AddStatement(new LuaReturnStatementSyntax(BuildValueTypeClone(element, parameter)));
+      LuaExpressionSyntax copy = new LuaInvocationExpressionSyntax((LuaIdentifierNameSyntax)"System.Linq.Enumerable.Select", source, function, GetTypeName(element));
+      // An array stays an array and a List a List, for the method called on it next.
+      if (collectionType is IArrayTypeSymbol) {
+        copy = new LuaInvocationExpressionSyntax((LuaIdentifierNameSyntax)"System.Linq.Enumerable.ToArray", copy);
+      } else if (collectionType is INamedTypeSymbol { Name: "List", IsGenericType: true }) {
+        copy = new LuaInvocationExpressionSyntax((LuaIdentifierNameSyntax)"System.Linq.Enumerable.ToList", copy);
+      }
+      return copy;
+    }
+
+    // The receiver of a call that copies the collection (ToArray, ToList, Clone, GetRange of the library) holds the copies of the elements.
+    private LuaExpressionSyntax CloneElementsOfCopy(IMethodSymbol symbol, ExpressionSyntax receiver, LuaExpressionSyntax lua) {
+      if (symbol.Name is "ToArray" or "ToList" or "Clone" or "GetRange" && !generator_.IsFromCode(symbol) && semanticModel_.GetTypeInfo(receiver).Type is { } receiverType) {
+        return CloneElements(lua, receiverType);
+      }
+      return lua;
+    }
+
+    // A value C# gives as a copy that a method called on it changes only the copy of: what an indexer that is no array's, a property
+    // or a call gives back, and a foreach variable. An array's element, a field and a local are variables.
+    private bool IsStructTemporary(ExpressionSyntax expression) {
+      while (expression is ParenthesizedExpressionSyntax parenthesized) {
+        expression = parenthesized.Expression;
+      }
+      switch (expression) {
+        case ElementAccessExpressionSyntax elementAccess:
+          return semanticModel_.GetTypeInfo(elementAccess.Expression).Type is not IArrayTypeSymbol
+            && semanticModel_.GetSymbolInfo(elementAccess).Symbol is IPropertySymbol { ReturnsByRef: false, ReturnsByRefReadonly: false };
+        case InvocationExpressionSyntax invocation:
+          return semanticModel_.GetSymbolInfo(invocation).Symbol is IMethodSymbol { ReturnsByRef: false, ReturnsByRefReadonly: false };
+        case IdentifierNameSyntax identifier:
+          return semanticModel_.GetSymbolInfo(identifier).Symbol is ILocalSymbol { DeclaringSyntaxReferences.Length: 1 } local
+            && local.DeclaringSyntaxReferences[0].GetSyntax() is ForEachStatementSyntax;
+        case MemberAccessExpressionSyntax memberAccess:
+          return semanticModel_.GetSymbolInfo(memberAccess).Symbol is IPropertySymbol { ReturnsByRef: false, ReturnsByRefReadonly: false };
+        default:
+          return false;
+      }
+    }
+
+    // A method group given as a delegate, of a method that takes a struct the code changes in place and changes or keeps it: the
+    // caller of a delegate gives no copy, where a call of the method itself is given one.
+    private LuaExpressionSyntax CloneStructParameters(IMethodSymbol symbol, LuaExpressionSyntax function) {
+      if (!generator_.IsFromCode(symbol)) {
+        return function;
+      }
+      var parameters = symbol.OriginalDefinition.Parameters;
+      var cloned = parameters.Select(i => i.RefKind == RefKind.None && generator_.StructMutation.IsChanged(i.Type) && !IsParameterOnlyRead(i)).ToArray();
+      if (!cloned.Contains(true)) {
+        return function;
+      }
+      var inner = new LuaFunctionExpressionSyntax();
+      LuaIdentifierNameSyntax target = "f";
+      inner.AddParameter(target);
+      var outer = new LuaFunctionExpressionSyntax();
+      var names = parameters.Select((_, i) => (LuaIdentifierNameSyntax)("p" + (i + 1))).ToList();
+      names.ForEach(outer.AddParameter);
+      var call = new LuaInvocationExpressionSyntax(target);
+      for (int i = 0; i < names.Count; ++i) {
+        call.AddArgument(cloned[i] ? BuildValueTypeClone(parameters[i].Type, names[i]) : names[i]);
+      }
+      outer.AddStatement(new LuaReturnStatementSyntax(call));
+      inner.AddStatement(new LuaReturnStatementSyntax(outer));
+      return new LuaInvocationExpressionSyntax(inner.Parenthesized(), function);
+    }
+
     private static LuaExpressionSyntax BuildValueTypeClone(ITypeSymbol typeSymbol, LuaExpressionSyntax expression) {
       return typeSymbol.IsNullableType() || typeSymbol.TypeKind == TypeKind.TypeParameter
         ? LuaIdentifierNameSyntax.NullableClone.Invocation(expression)

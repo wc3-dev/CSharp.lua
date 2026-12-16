@@ -153,6 +153,12 @@ namespace CSharpLua {
         creationExpression = new LuaInvocationExpressionSyntax(expression);
       }
 
+      // new List<S>(list), new Stack<S>(list): the elements are copied.
+      if (symbol != null && !generator_.IsFromCode(symbol) && node.ArgumentList is { Arguments.Count: 1 } list && creationExpression is LuaInvocationExpressionSyntax { Arguments.Count: 1 } creation
+        && semanticModel_.GetTypeInfo(list.Arguments[0].Expression).Type is { } argumentType) {
+        creation.Arguments[0] = CloneElements(creation.Arguments[0], argumentType);
+      }
+
       return GetObjectCreationInitializer(creationExpression, node);
     }
 
@@ -435,6 +441,9 @@ namespace CSharpLua {
         foreach (var elem in node.Elements) {
           if (elem is SpreadElementSyntax spread) {
             var spreadExpr = spread.Expression.AcceptExpression(this);
+            if (semanticModel_.GetTypeInfo(spread.Expression).Type is { } spreadType) {
+              spreadExpr = CloneElements(spreadExpr, spreadType);
+            }
             func.AddStatement(new LuaInvocationExpressionSyntax(tempVar.MemberAccess("AddRange", true), spreadExpr));
           } else if (elem is ExpressionElementSyntax exprElem) {
             var elemExpr = VisitExpression(exprElem.Expression);
@@ -1380,6 +1389,9 @@ namespace CSharpLua {
       if (symbol is null or { Kind: SymbolKind.Method } && node.ArgumentList.Arguments.Count == 1
         && semanticModel_.GetTypeInfo(node.ArgumentList.Arguments[0].Expression).Type is { Name: "Range", ContainingNamespace.Name: "System" }) {
         var source = node.Expression.AcceptExpression(this);
+        if (semanticModel_.GetTypeInfo(node.Expression).Type is { } sourceType) {
+          source = CloneElements(source, sourceType);
+        }
         var range = node.ArgumentList.Arguments[0].Expression.AcceptExpression(this);
         return LuaIdentifierNameSyntax.Range.MemberAccess("slice").Invocation(source, range);
       }
