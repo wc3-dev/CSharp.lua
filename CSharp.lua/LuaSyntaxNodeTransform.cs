@@ -6922,6 +6922,3 @@ namespace CSharpLua {
     }
   }
 }
-
-
-

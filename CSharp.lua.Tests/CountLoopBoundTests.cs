@@ -59,5 +59,3 @@ namespace CSharpLua.Tests {
       CollectionAssert.AreEqual(expected, forms);
     }  }
 }
-
-

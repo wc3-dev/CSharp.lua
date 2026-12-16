@@ -23,4 +23,3 @@ namespace CSharpLua.Tests {
     }
   }
 }
-

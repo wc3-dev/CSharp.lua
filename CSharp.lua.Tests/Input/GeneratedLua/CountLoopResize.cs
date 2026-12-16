@@ -43,4 +43,3 @@ class Program {
   public static void Main() { Console.WriteLine(new Prog2().All()); }
 }
 class Adder { List<int> l; public Adder(List<int> l) { this.l = l; } public void Go() { l.Add(1); } }
-

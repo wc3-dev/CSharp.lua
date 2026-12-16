@@ -180,5 +180,3 @@ Console.WriteLine(sum + kept.Count);");
     }
   }
 }
-
-

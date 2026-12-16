@@ -2476,5 +2476,3 @@ namespace CSharpLua {
     }
   }
 }
-
-

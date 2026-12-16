@@ -24,4 +24,3 @@ class Prog2 {
   public string All() { return A() + "|" + B() + "|" + C() + "|" + D() + "|" + E(); }
 }
 class Program { public static void Main() { Console.WriteLine(new Prog2().All().Replace("|", "\n")); } }
-
