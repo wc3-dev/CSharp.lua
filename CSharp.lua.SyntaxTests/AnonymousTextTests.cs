@@ -37,5 +37,39 @@ var w = new { P = 1, Q = 'q' };
 Console.WriteLine(w with { P = 5 });
 """, "enum Color { Red, Green }");
     }
+
+    // Two enums give two shapes, so a name is the right enum's and the objects are of two types; members named like a Lua word or a key
+    // the compiler renames, taken over from a member (row.end) or with other letters than ASCII, are written under the key a read uses.
+    [TestMethod]
+    public void TestShapesOfEnumsAndOfRenamedMembers() {
+      SameAsNet.Prints("""
+var a = new { Col = Color.Green };
+var b = new { Col = Suit.Spades };
+Console.WriteLine(a);
+Console.WriteLine(b);
+Console.WriteLine(a.Equals(b));
+Console.WriteLine(a.Equals(new { Col = Color.Green }));
+Console.WriteLine(a.GetType() == new { Col = Color.Red }.GetType());
+Console.WriteLine(a.GetType() == b.GetType());
+Console.WriteLine(new { Col = (Suit?)Suit.Hearts, Other = Color.Red });
+Console.WriteLine(new { Col = (Color?)null });
+var row = new Row();
+var d = new { row.end, row.local, row.@class, row.Ö, row.Name, Name2 = "x" };
+Console.WriteLine(d);
+Console.WriteLine(d.end + d.local + d.@class + d.Ö);
+var e = new { @end = 1, @nil = 2, ToString = 3, @default = 4, __index = 5, @base = 6, GetHashCode = 8 };
+Console.WriteLine(e);
+Console.WriteLine(e.end + e.nil + e.ToString + e.@default + e.__index + e.@base + e.GetHashCode);
+var s = "abc";
+var f = new { s.Length, Ö = 'x', Ä = Color.Red, Ü = Suit.Hearts };
+Console.WriteLine(f);
+Console.WriteLine(f with { Length = 9 });
+Console.WriteLine(e.Equals(new { @end = 1, @nil = 2, ToString = 3, @default = 4, __index = 5, @base = 6, GetHashCode = 8 }));
+""", """
+enum Color { Red, Green }
+enum Suit { Hearts, Spades }
+class Row { public int end = 3; public int local = 4; public int @class = 5; public int Ö = 6; public string Name = "n"; }
+""");
+    }
   }
 }
