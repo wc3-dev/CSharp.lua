@@ -2231,27 +2231,8 @@ namespace CSharpLua {
       if (receivers == null) {
         return false;
       }
-
-      foreach (var descendant in node.Statement.DescendantNodesAndSelf(i => i is not (AnonymousFunctionExpressionSyntax or LocalFunctionStatementSyntax))) {
-        if (descendant is InvocationExpressionSyntax invocation) {
-          if (invocation.Expression is MemberAccessExpressionSyntax memberAccess && memberAccess.IsKind(SyntaxKind.SimpleMemberAccessExpression)
-            && collectionSizeChangingMethods_.Contains(memberAccess.Name.Identifier.ValueText)
-            && receivers.Exists(i => IsSameCollection(i, memberAccess.Expression))
-            && semanticModel_.GetSymbolInfo(invocation).Symbol is IMethodSymbol { IsStatic: false }
-            && !IsLeavingLoopAfter(invocation, node)) {
-            return true;
-          }
-        } else if (descendant is AssignmentExpressionSyntax { Left: ElementAccessExpressionSyntax elementAccess }) {
-          if (receivers.Exists(i => IsSameCollection(i, elementAccess.Expression))
-            && semanticModel_.GetTypeInfo(elementAccess.Expression).Type is { } type
-            && (type.Name == "IDictionary" || type.AllInterfaces.Any(i => i.Name == "IDictionary"))) {
-            return true;
-          }
-        }
-      }
-      return false;
+      return generator_.ResizeAnalysis.IsResized(node, receivers, semanticModel_);
     }
-
     private bool IsSameCollection(ExpressionSyntax left, ExpressionSyntax right) {
       var leftSymbol = GetPlainReadSymbol(left);
       var rightSymbol = GetPlainReadSymbol(right);
@@ -2278,7 +2259,7 @@ namespace CSharpLua {
       return null;
     }
 
-    private static bool IsLeavingLoopAfter(InvocationExpressionSyntax invocation, ForStatementSyntax loop) {
+    internal static bool IsLeavingLoopAfter(InvocationExpressionSyntax invocation, ForStatementSyntax loop) {
       var statement = invocation.Ancestors().OfType<StatementSyntax>().First();
       if (statement is ReturnStatementSyntax) {
         return true;
@@ -3033,3 +3014,4 @@ namespace CSharpLua {
     }
   }
 }
+

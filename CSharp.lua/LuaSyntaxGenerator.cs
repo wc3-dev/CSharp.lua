@@ -696,6 +696,42 @@ namespace CSharpLua {
       }
     }
 
+    private CollectionResizeAnalysis resizeAnalysis_;
+    private readonly object resizeAnalysisLock_ = new();
+
+    // What the body of a for loop bounded by a collection's Count may do to the collection's size.
+    internal CollectionResizeAnalysis ResizeAnalysis {
+      get {
+        lock (resizeAnalysisLock_) {
+          return resizeAnalysis_ ??= new CollectionResizeAnalysis(this);
+        }
+      }
+    }
+
+    internal IEnumerable<SyntaxTree> GetSyntaxTrees() => compilation_.SyntaxTrees;
+
+    // Every type the code declares, nested ones too.
+    internal IEnumerable<INamedTypeSymbol> GetSourceTypes() {
+      var result = new List<INamedTypeSymbol>();
+      void Visit(INamespaceOrTypeSymbol symbol) {
+        foreach (var member in symbol.GetMembers()) {
+          switch (member) {
+            case INamespaceSymbol @namespace:
+              Visit(@namespace);
+              break;
+            case INamedTypeSymbol type:
+              if (!type.DeclaringSyntaxReferences.IsEmpty) {
+                result.Add(type);
+              }
+              Visit(type);
+              break;
+          }
+        }
+      }
+      Visit(compilation_.Assembly.GlobalNamespace);
+      return result;
+    }
+
     internal SemanticModel GetSemanticModel(SyntaxTree syntaxTree) {
       return compilation_.GetSemanticModel(syntaxTree);
     }
@@ -2783,3 +2819,5 @@ namespace CSharpLua {
     #endregion
   }
 }
+
+
