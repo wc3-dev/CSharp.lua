@@ -242,19 +242,45 @@ namespace CSharpLua {
       return result;
     }
 
-    // Every identifier of the code by its text, and the lambdas and method groups by the delegate type they are made into.
+    // The identifiers of the code that name a field or an auto-property holding a library collection, by their text, and the lambdas and method
+    // groups of the code by the delegate type they are made into.
     private Index BuildIndex() {
       var index = new Index();
+      var memberNames = new HashSet<string>();
+      var methodNames = new HashSet<string>();
+      foreach (var type in generator_.GetSourceTypes()) {
+        foreach (var member in type.GetMembers()) {
+          switch (member) {
+            case IFieldSymbol field when IsLibraryCollection(field.Type):
+              memberNames.Add(field.Name);
+              break;
+            case IPropertySymbol property when IsLibraryCollection(property.Type):
+              memberNames.Add(property.Name);
+              break;
+            case IMethodSymbol { MethodKind: MethodKind.Ordinary } method:
+              methodNames.Add(method.Name);
+              break;
+          }
+        }
+      }
+      foreach (var tree in generator_.GetSyntaxTrees()) {
+        foreach (var local in tree.GetRoot().DescendantNodes().OfType<LocalFunctionStatementSyntax>()) {
+          methodNames.Add(local.Identifier.ValueText);
+        }
+      }
       foreach (var tree in generator_.GetSyntaxTrees()) {
         var model = generator_.GetSemanticModel(tree);
         foreach (var node in tree.GetRoot().DescendantNodes()) {
           switch (node) {
             case IdentifierNameSyntax identifier:
-              if (!index.Names.TryGetValue(identifier.Identifier.ValueText, out var list)) {
-                index.Names.Add(identifier.Identifier.ValueText, list = new List<(IdentifierNameSyntax, SemanticModel)>());
+              var text = identifier.Identifier.ValueText;
+              if (memberNames.Contains(text)) {
+                if (!index.Names.TryGetValue(text, out var list)) {
+                  index.Names.Add(text, list = new List<(IdentifierNameSyntax, SemanticModel)>());
+                }
+                list.Add((identifier, model));
               }
-              list.Add((identifier, model));
-              if (!IsInvoked(identifier) && model.GetSymbolInfo(identifier).Symbol is IMethodSymbol { MethodKind: MethodKind.Ordinary or MethodKind.LocalFunction } method
+              if (methodNames.Contains(text) && !IsInvoked(identifier) && model.GetSymbolInfo(identifier).Symbol is IMethodSymbol { MethodKind: MethodKind.Ordinary or MethodKind.LocalFunction } method
                 && generator_.IsFromCode(method)) {
                 var converted = identifier.Parent is MemberAccessExpressionSyntax access && access.Name == identifier ? access : (ExpressionSyntax)identifier;
                 AddDelegateTarget(index, model.GetTypeInfo(converted).ConvertedType, method.OriginalDefinition);
@@ -747,6 +773,7 @@ namespace CSharpLua {
     }
   }
 }
+
 
 
 
