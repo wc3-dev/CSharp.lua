@@ -203,6 +203,34 @@ namespace CSharpLua {
       }
     }
 
+    private static readonly Regex compilerLabelRegex_ = new(@"^_?(caseLabel\d+|defaultLabel)(_|\d+)?$", RegexOptions.Compiled);
+
+    private static readonly ConditionalWeakTable<SyntaxNode, HashSet<string>> labelNames_ = new();
+
+    // The name a C# label has in Lua. A word Lua keeps for itself (end:), the label the compiler writes for a return inlined
+    // from a function (out) and the labels it writes for goto case and goto default are no name for a label of the map's
+    // code; it gets a prefix, and one more underscore for as long as another label of the method has the name. Labels and
+    // locals are in two scopes in Lua, so a label named as a local needs no other name. The label and each goto to it ask
+    // for the name the same way, and so get the same.
+    private static string GetLabelName(string name, SyntaxNode node) {
+      if (!LuaSyntaxNode.IsReservedWord(name) && name != LuaIdentifierNameSyntax.InlineReturnLabel.ValueText && !compilerLabelRegex_.IsMatch(name)) {
+        return name;
+      }
+      var (root, _) = FindParentMethodDeclaration(node);
+      var labels = root == null ? new HashSet<string>() : labelNames_.GetValue(root, method => {
+        var names = new HashSet<string>();
+        foreach (var label in method.DescendantNodes().OfType<LabeledStatementSyntax>()) {
+          names.Add(label.Identifier.ValueText);
+        }
+        return names;
+      });
+      string newName = "label_" + name;
+      while (labels.Contains(newName)) {
+        newName += "_";
+      }
+      return newName;
+    }
+
     private bool CheckLocalBadWord(ref string name, SyntaxNode node) {
       if (LuaSyntaxNode.IsReservedWord(name)) {
         name = GetUniqueIdentifier(name, node, 1);
