@@ -103,6 +103,121 @@ local function charText(c)
 end
 Char.ToString = charText
 
+-- The case of a text. A text with no byte from 0x80 up is Lua's own upper and lower. In any other the letters are read as
+-- UTF-8 and mapped as .NET's invariant culture does, through the tables Char.ToUpper and Char.ToLower read (the Basic
+-- Multilingual Plane: Latin, Greek, Cyrillic, Armenian, Georgian and the rest); a letter outside it, a letter with no case,
+-- and every byte that is no whole well-formed letter stay as they are. Nothing here reads the C library's locale or the
+-- utf8 library: the ASCII letters of such a text are mapped by their numbers too, so every machine gives the same text.
+-- A letter's case can be longer or shorter in bytes (U+017F is two, its capital S one), so the text's length can change;
+-- a search that gives an index (IndexOf, LastIndexOf, Replace) folds by a table that leaves such a letter alone, so its
+-- index is the text's own.
+-- shortcut: a letter whose case maps to a different number of bytes is not found by an ignoring-case IndexOf, LastIndexOf
+-- or Replace of another case (it is by Equals, Compare, Contains, StartsWith, EndsWith and a comparer); U+0130 and U+0131
+-- have no invariant case, as in .NET's invariant culture; a culture Compare ignoring case calls U+1E9B and its capital equal, where ICU does not.
+-- The code of the letter a run of bytes starts with (a lead byte and the continuation bytes after it), and its length in
+-- bytes; nil when the run holds no whole well-formed letter: too few bytes, an overlong form, a surrogate, past U+10FFFF.
+local function letterOf(run)
+  local b1, b2, b3, b4 = byte(run, 1, 4)
+  if b1 < 0xE0 then
+    if b2 then
+      return (b1 - 0xC0) * 64 + (b2 - 0x80), 2
+    end
+  elseif b1 < 0xF0 then
+    if b3 then
+      local code = (b1 - 0xE0) * 4096 + (b2 - 0x80) * 64 + (b3 - 0x80)
+      if code >= 0x800 and (code < 0xD800 or code > 0xDFFF) then
+        return code, 3
+      end
+    end
+  elseif b4 then
+    local code = ((b1 - 0xF0) * 64 + (b2 - 0x80)) * 4096 + (b3 - 0x80) * 64 + (b4 - 0x80)
+    if code >= 0x10000 and code <= 0x10FFFF then
+      return code, 4
+    end
+  end
+end
+
+-- What each run (an ASCII letter or a lead byte, then any continuation bytes) is turned into: a text, or false for
+-- itself. A run of up to 4 bytes is kept once it is worked out; a longer one is stray bytes after a letter.
+local function caseTable(first, last, change, map, sameLength, keepAscii)
+  local cache = {}
+  return setmetatable(cache, { __index = function (t, run)
+    local result = false
+    local b = byte(run)
+    if b < 0x80 then
+      if b >= first and b <= last then
+        result = char(b + change) .. sub(run, 2)
+      end
+    else
+      local code, length = letterOf(run)
+      if code then
+        local mapped = map(code)
+        if mapped ~= code and not (keepAscii and mapped < 0x80) then
+          local text = utf8(mapped)
+          if not sameLength or #text == length then
+            result = text .. sub(run, length + 1)
+          end
+        end
+      end
+    end
+    if #run <= 4 then
+      cache[run] = result
+    end
+    return result
+  end })
+end
+
+-- Whether a text has no byte from 0x80 up. The utf8 library, when the game has it, counts a text's letters in one pass of C
+-- (as many as its bytes only when none is from 0x80 up, and nil for text that is not UTF-8); without it a pattern looks.
+-- Either way the answer is the same, and the library is not counted on.
+local utf8Length = type(_G) == "table" and type(rawget(_G, "utf8")) == "table" and rawget(_G, "utf8").len or nil
+local isAscii
+if utf8Length then
+  isAscii = function (s) return utf8Length(s) == #s end
+else
+  isAscii = function (s) return not find(s, "[\128-\255]") end
+end
+
+local upperPattern = "[a-z\194-\244][\128-\191]*"
+local lowerPattern = "[A-Z\194-\244][\128-\191]*"
+local function mapUpper(code) return Char.ToUpper(code) end
+local upperAll = caseTable(97, 122, -32, mapUpper, false)
+local lowerAll = caseTable(65, 90, 32, function (code) return Char.ToLower(code) end, false)
+local upperFold = caseTable(97, 122, -32, mapUpper, false, true)
+local upperFoldSameLength = caseTable(97, 122, -32, mapUpper, true, true)
+
+local function toUpper(s)
+  if isAscii(s) then
+    return upper(s)
+  end
+  return (gsub(s, upperPattern, upperAll))
+end
+
+local function toLower(s)
+  if isAscii(s) then
+    return lower(s)
+  end
+  return (gsub(s, lowerPattern, lowerAll))
+end
+
+-- What a comparison that ignores case upper-cases by, as .NET's OrdinalIgnoreCase does: no letter from 0x80 up becomes an
+-- ASCII letter (U+017F is not an S there, though its ToUpper is).
+local function foldUpper(s)
+  if isAscii(s) then
+    return upper(s)
+  end
+  return (gsub(s, upperPattern, upperFold))
+end
+
+-- The same, for a search that gives an index.
+local function foldUpperSameLength(s)
+  if isAscii(s) then
+    return upper(s)
+  end
+  return (gsub(s, upperPattern, upperFoldSameLength))
+end
+System.upperText = foldUpper
+
 -- The white space of Trim() and Split(), as char.IsWhiteSpace has it below 256: space, tab, line feed, vertical tab,
 -- form feed, carriage return, and U+0085 and U+00A0 as a string literal writes them (UTF-8, two bytes). A lone byte 85
 -- or A0 (a char made at run time) is left out: it may be the end of another character's UTF-8 (C3 A0 is "à"). The
@@ -274,7 +389,7 @@ local function compare(strA, strB, ignoreCase, ordinal)
 
   if ordinal then
     if ignoreCase then
-      strA, strB = upper(strA), upper(strB)
+      strA, strB = foldUpper(strA), foldUpper(strB)
     end
     if strA == strB then
       return 0
@@ -291,7 +406,10 @@ local function compare(strA, strB, ignoreCase, ordinal)
     return #strA - #strB
   end
 
-  local a, b = lower(strA), lower(strB)
+  if ignoreCase and foldUpper(strA) == foldUpper(strB) then
+    return 0
+  end
+  local a, b = toLower(strA), toLower(strB)
   if a ~= b then
     return a < b and -1 or 1
   end
@@ -397,7 +515,7 @@ local function equals(this, value, comparisonType)
     return this == value
   end
   if comparisonType < 0 or comparisonType > 5 then throwBadComparison() end
-  return compare(this, value, comparisonType % 2 ~= 0) == 0
+  return compare(this, value, comparisonType % 2 ~= 0, comparisonType >= 4) == 0
 end
 
 local function throwFormatError()
@@ -608,7 +726,7 @@ local function contains(this, value, comparisonType)
     if comparisonType < 0 or comparisonType > 5 then throwBadComparison() end
     local ignoreCase = comparisonType % 2 ~= 0
     if ignoreCase then
-      this, value = lower(this), lower(value)
+      this, value = foldUpper(this), foldUpper(value)
     end
   end
   return find(this, value, 1, true) ~= nil
@@ -642,7 +760,7 @@ local function prefixArguments(this, value, comparison)
   end
   checkComparison(comparison)
   if ignoresCase(comparison) then
-    return lower(this), lower(value)
+    return foldUpper(this), foldUpper(value)
   end
   return this, value
 end
@@ -689,7 +807,7 @@ local function indexOf(this, value, startIndex, count, comparisonType)
   if type(value) == "number" then value = charText(value) end
   local ignoreCase = comparisonType and comparisonType % 2 ~= 0
   if ignoreCase then
-    this, value = lower(this), lower(value)
+    this, value = foldUpperSameLength(this), foldUpperSameLength(value)
   end
   local i, j = find(this, value, startIndex + 1, true)
   if i then
@@ -790,7 +908,7 @@ local function lastIndexOf(this, value, startIndex, count, comparisonType)
     return startIndex + 1
   end
   if ignoresCase(comparisonType) then
-    this, value = lower(this), lower(value)
+    this, value = foldUpperSameLength(this), foldUpperSameLength(value)
   end
   -- Each match is looked for from one past the last, so that one overlapping it counts.
   local e, n = startIndex + 1, #value
@@ -851,7 +969,7 @@ local function replace(this, oldValue, newValue, comparison)
   checkComparison(comparison)
   local s = this
   if ignoresCase(comparison) then
-    s, oldValue = lower(this), lower(oldValue)
+    s, oldValue = foldUpperSameLength(this), foldUpperSameLength(oldValue)
   end
   local t, count, start = {}, 0, 1
   while true do
@@ -1183,11 +1301,11 @@ string.SplitByText = splitByText
 string.StartsWith = startsWith
 string.Substring = substring
 string.ToCharArray = toCharArray
-string.ToLower = lower
-string.ToLowerInvariant = lower
+string.ToLower = toLower
+string.ToLowerInvariant = toLower
 string.ToString = System.identityFn
-string.ToUpper = upper
-string.ToUpperInvariant = upper
+string.ToUpper = toUpper
+string.ToUpperInvariant = toUpper
 string.Trim = trim
 string.TrimEnd = trimEnd
 string.TrimStart = trimStart
