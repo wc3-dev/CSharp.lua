@@ -6874,12 +6874,15 @@ namespace CSharpLua {
         return new LuaGotoCaseAdapterStatement(switchStatement.DefaultLabel);
       }
 
+      if (node.Expression is IdentifierNameSyntax labelName) {
+        return new LuaGotoStatement(GetLabelName(labelName.Identifier.ValueText, node));
+      }
       var identifier = node.Expression.Accept<LuaIdentifierNameSyntax>(this);
       return new LuaGotoStatement(identifier);
     }
 
     public override LuaSyntaxNode VisitLabeledStatement(LabeledStatementSyntax node) {
-      string label = node.Identifier.ValueText;
+      string label = GetLabelName(node.Identifier.ValueText, node);
       CheckLabelJumpLocalVariables(label);
       var luaStatement = node.Statement.Accept<LuaStatementSyntax>(this);
       return new LuaLabeledStatement(label, luaStatement);
