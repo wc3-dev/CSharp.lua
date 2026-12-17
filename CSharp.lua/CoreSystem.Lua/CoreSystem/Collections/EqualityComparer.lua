@@ -191,7 +191,7 @@ local StringComparer = define("System.StringComparer", {
 })
 
 local ordinal = setmetatable(stringComparer(System.identityFn), StringComparer)
-local ordinalIgnoreCase = setmetatable(stringComparer(string.upper), StringComparer)
+local ordinalIgnoreCase = setmetatable(stringComparer(System.upperText), StringComparer)
 
 StringComparer.getOrdinal = function ()
   return ordinal
