@@ -34,5 +34,21 @@ Console.WriteLine("x" + (Fl?)Fl.B);
 Console.WriteLine(((object)(Fl?)(Fl.A | Fl.B)).ToString());
 """, "enum Color { Red, Green, Blue }\n[Flags] enum Fl { None = 0, A = 1, B = 2 }");
     }
+
+    [TestMethod]
+    public void TestMoreCastsAsText() {
+      SameAsNet.Prints("""
+Color c = Color.Green;
+Color? m = Color.Blue;
+char ch = 'q';
+char? cn = 'z';
+Console.WriteLine("1 " + (IFormattable)c + (IConvertible)c + (ValueType)c + (ValueType)ch + (IFormattable)ch + (IConvertible)ch + (IComparable)ch + (object)cn + (IComparable)m);
+Console.WriteLine($"2 {(IFormattable)c} {(IConvertible)ch} {(ValueType)c} {(IComparable)m} {(object)cn} {(IComparable)cn} {(Enum)m} {(IFormattable)cn}");
+string acc = "3 "; acc += (Enum)c; acc += (IComparable)ch; acc += (object)cn; acc += (object)m;
+Console.WriteLine(acc);
+Console.WriteLine(string.Concat((IComparable)c, (object)ch, (ValueType)m));
+Console.WriteLine(((IFormattable)c).ToString() + ((IConvertible)c).ToString() + ((IComparable)m).ToString() + ((IFormattable)m).ToString() + ((IConvertible)m).ToString() + ((object)m).ToString() + ((object)c).ToString() + ((Enum)c).ToString());
+""", "enum Color { Red, Green, Blue }");
+    }
   }
 }
