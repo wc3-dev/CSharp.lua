@@ -1301,6 +1301,10 @@ string.SplitByText = splitByText
 string.StartsWith = startsWith
 string.Substring = substring
 string.ToCharArray = toCharArray
+-- The implicit conversion of a text to a ReadOnlySpan<char>; a null text is an empty span.
+string.op_Implicit = function (text)
+  return System.ReadOnlySpan(System.Char)(text)
+end
 string.ToLower = toLower
 string.ToLowerInvariant = toLower
 string.ToString = System.identityFn
