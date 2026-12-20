@@ -189,3 +189,8 @@ local ReadOnlySpanFn = System.defStc("System.ReadOnlySpan", function (T)
 end, ReadOnlySpan, 1)
 
 System.ReadOnlySpan = ReadOnlySpanFn
+
+-- The implicit conversion of a text to a ReadOnlySpan<char>, which String declares; a null text is an empty span.
+string.op_Implicit = function (text)
+  return ReadOnlySpanFn(System.Char)(text)
+end
