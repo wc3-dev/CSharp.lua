@@ -454,7 +454,10 @@ end, {
       else
         local k = pair[1]
         if k ~= nil then
-          if this.kind then
+          local kind = this.kind
+          if kind == 0 then
+            this.current = pair
+          elseif kind then
             this.current = pair[2]
           else
             this.current = k
@@ -475,6 +478,11 @@ local arrayDictionaryEnumerator = function (t, kind, T)
   return setmetatable({
     list = t, kind = kind, index = 1, version = versions[t], currnet = T:default()
   }, ArrayDictionaryEnumerator(T))
+end
+
+-- The pairs, without the places a Remove left empty.
+local arrayDictionaryPairs = function (t)
+  return arrayDictionaryEnumerator(t, 0, t.__genericT__)
 end
 
 local ArrayDictionaryCollection = define("System.Collections.Generic.ArrayDictionaryCollection", function (T)
@@ -510,10 +518,24 @@ local ArrayDictionaryCollection = define("System.Collections.Generic.ArrayDictio
 }, 1)
 
 local ArrayDictionary = (function ()
+  -- A HashSet keeps null as System.null: its hash code is 0 and the comparer is given nil, as .NET's HashSet gives it.
+  local function hashOf(comparer, key)
+    if key == null then
+      return 0
+    end
+    return comparer:GetHashCodeOf(key)
+  end
+
+  local function equalsOf(comparer, x, y)
+    if x == null then x = nil end
+    if y == null then y = nil end
+    return comparer:EqualsOf(x, y)
+  end
+
   local function update(this, add, key, value, set)
     if key == nil then throw(ArgumentNullException("key")) end
     local comparer, indexs = this.comparer, this.indexs
-    local code = comparer:GetHashCodeOf(key)
+    local code = hashOf(comparer, key)
     while true do
       local index = indexs[code]
       local pair = this[index]
@@ -537,7 +559,7 @@ local ArrayDictionary = (function ()
         end
         return
       else
-        if comparer:EqualsOf(pair[1], key) then
+        if equalsOf(comparer, pair[1], key) then
           if add then
             if set then
               pair[2] = value
@@ -574,14 +596,14 @@ local ArrayDictionary = (function ()
 
   local function find(this, key)
     local comparer, indexs = this.comparer, this.indexs
-    local code = comparer:GetHashCodeOf(key)
+    local code = hashOf(comparer, key)
     while true do
       local index = indexs[code]
       local pair = this[index]
       if pair == nil then
         return nil
       end
-      if comparer:EqualsOf(pair[1], key) then
+      if equalsOf(comparer, pair[1], key) then
         return pair
       else
         code = code + 1
@@ -633,8 +655,8 @@ local ArrayDictionary = (function ()
       update(this, true, k ,v)
     end,
     Clear = function (this)
-      local count = this.count
-      if count > 0 then
+      -- Removes leave their places behind, which a Clear forgets even when no entry is left.
+      if this.count > 0 or this.freeList ~= nil then
         this.indexs, this.count, this.freeList = {}, 0, nil
         Array.clear(this)
       end
@@ -754,7 +776,7 @@ local ArrayDictionary = (function ()
     set = function (this, key, value)
       update(this, true, key, value, true)
     end,
-    GetEnumerator = Array.GetEnumerator,
+    GetEnumerator = arrayDictionaryPairs,
     getKeys = function (this)
       return ArrayDictionaryCollection(this.__genericTKey__)(this)
     end,
