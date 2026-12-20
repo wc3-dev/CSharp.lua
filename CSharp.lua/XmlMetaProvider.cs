@@ -123,6 +123,14 @@ namespace CSharpLua {
         return true;
       }
 
+      // A parameter whose type is a type parameter of the method (the defaultValue of FirstOrDefault) is named by the parameter's name in
+      // the XML (TSource): the call's own symbol has the type argument in its place.
+      private static bool IsTypeParameterArg(IMethodSymbol symbol, int index, XmlMetaModel.ArgumentModel parameterModel) {
+        return parameterModel.GenericArgs == null
+          && symbol.OriginalDefinition.Parameters[index].Type is ITypeParameterSymbol typeParameter
+          && typeParameter.Name == parameterModel.type;
+      }
+
       private bool IsMethodMatch(XmlMetaModel.MethodModel model, IMethodSymbol symbol) {
         if (model.name != symbol.Name) {
           return false;
@@ -154,7 +162,7 @@ namespace CSharpLua {
           int index = 0;
           foreach (var parameter in symbol.Parameters) {
             var parameterModel = model.Args[index];
-            if (!IsArgMatch(parameter.Type, parameterModel)) {
+            if (!IsArgMatch(parameter.Type, parameterModel) && !IsTypeParameterArg(symbol, index, parameterModel)) {
               return false;
             }
             ++index;

@@ -432,10 +432,26 @@ local function ordered(source, compare)
           count = count + 1
         end
       end
-      if count > 1 then
-        tsort(t, function(x, y)
-          return compare(unWrap(x), unWrap(y)) < 0
+      if count > 2 then
+        -- Equal items stay in the order they came in, as .NET's sort leaves them: table.sort does not keep it.
+        local order = {}
+        for i = 1, count - 1 do
+          order[i] = i
+        end
+        tsort(order, function(x, y)
+          local c = compare(unWrap(t[x]), unWrap(t[y]))
+          if c ~= 0 then
+            return c < 0
+          end
+          return x < y
         end)
+        local sorted = {}
+        for i = 1, count - 1 do
+          sorted[i] = t[order[i]]
+        end
+        for i = 1, count - 1 do
+          t[i] = sorted[i]
+        end
       end
     end)
   end)
@@ -577,7 +593,7 @@ local function groupBySelect(source, keySelector, elementSelector, resultSelecto
     return createEnumerator(TResult, lookup, function(en)
       if en:MoveNext() then
         local current = en:getCurrent()
-        return resultSelector(current.key, current)
+        return true, resultSelector(current.key, current)
       end
       return false
     end)
@@ -1253,6 +1269,15 @@ function Enumerable.FirstOrDefault(source, ...)
   return ok and result or source.__genericT__:default()
 end
 
+-- FirstOrDefault(source, defaultValue) and (source, predicate, defaultValue): the template gives (source, defaultValue[, predicate]).
+function Enumerable.FirstOrDefaultOr(source, defaultValue, ...)
+  local ok, result = first(source, ...)
+  if ok then
+    return result
+  end
+  return defaultValue
+end
+
 local function last(source, ...)
   if source == nil then throw(ArgumentNullException("source")) end
   local len = select("#", ...)
@@ -1300,6 +1325,14 @@ end
 function Enumerable.LastOrDefault(source, ...)
   local ok, result = last(source, ...)
   return ok and result or source.__genericT__:default()
+end
+
+function Enumerable.LastOrDefaultOr(source, defaultValue, ...)
+  local ok, result = last(source, ...)
+  if ok then
+    return result
+  end
+  return defaultValue
 end
 
 local function single(source, ...)
@@ -1354,7 +1387,24 @@ end
 
 function Enumerable.SingleOrDefault(source, ...)
   local ok, result = single(source, ...)
-  return ok and result or source.__genericT__:default()
+  if ok then
+    return result
+  end
+  if result == 1 then
+    throw(InvalidOperationException("MoreThanOneMatch"))
+  end
+  return source.__genericT__:default()
+end
+
+function Enumerable.SingleOrDefaultOr(source, defaultValue, ...)
+  local ok, result = single(source, ...)
+  if ok then
+    return result
+  end
+  if result == 1 then
+    throw(InvalidOperationException("MoreThanOneMatch"))
+  end
+  return defaultValue
 end
 
 local function elementAt(source, index)
@@ -1552,19 +1602,8 @@ function Enumerable.Sum(source, ...)
   end
 end
 
-local function minOrMax(compareFn, source, ...)
-  if source == nil then throw(ArgumentNullException("source")) end
-  local len = select("#", ...)
-  local selector, T
-  if len == 0 then
-    selector, T = identityFn, source.__genericT__
-  else
-    selector, T = ...
-    if selector == nil then throw(ArgumentNullException("selector")) end
-    -- A selector to a nullable (Max(x => (int?)x.Level)) gives no type: its nulls are left out, and none at all is null.
-    if T == nil then T = System.Object end
-  end
-  local comparer = Comparer_1(T).getDefault()
+local function minOrMaxOf(compareFn, source, selector, T, comparer)
+  comparer = comparer or Comparer_1(T).getDefault()
   local compare = comparer.Compare
   local value = T:default()
   if value == nil then
@@ -1593,6 +1632,21 @@ local function minOrMax(compareFn, source, ...)
   end
 end
 
+local function minOrMax(compareFn, source, ...)
+  if source == nil then throw(ArgumentNullException("source")) end
+  local len = select("#", ...)
+  local selector, T
+  if len == 0 then
+    selector, T = identityFn, source.__genericT__
+  else
+    selector, T = ...
+    if selector == nil then throw(ArgumentNullException("selector")) end
+    -- A selector to a nullable (Max(x => (int?)x.Level)) gives no type: its nulls are left out, and none at all is null.
+    if T == nil then T = System.Object end
+  end
+  return minOrMaxOf(compareFn, source, selector, T)
+end
+
 local function minFn(compare, comparer, x, y)
   return compare(comparer, x, y) < 0
 end
@@ -1607,6 +1661,17 @@ end
 
 function Enumerable.Max(source, ...)
   return minOrMax(maxFn, source, ...)
+end
+
+-- Min(source, comparer) and Max(source, comparer): the least or greatest by the comparer.
+function Enumerable.MinComparer(source, comparer, T)
+  if source == nil then throw(ArgumentNullException("source")) end
+  return minOrMaxOf(minFn, source, identityFn, T, comparer)
+end
+
+function Enumerable.MaxComparer(source, comparer, T)
+  if source == nil then throw(ArgumentNullException("source")) end
+  return minOrMaxOf(maxFn, source, identityFn, T, comparer)
 end
 
 local function minByOrMaxBy(compareFn, source, keySelector, comparer, TSource, TKey)
