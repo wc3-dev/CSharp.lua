@@ -532,55 +532,57 @@ local ArrayDictionary = (function ()
     return comparer:EqualsOf(x, y)
   end
 
+  -- indexs is hash code to the first place of the keys with that code, and chain is place to the next place of the same code, so a
+  -- Remove only unlinks its place from its own chain and no other key is lost or made unfindable; a code with no key left is not kept.
   local function update(this, add, key, value, set)
     if key == nil then throw(ArgumentNullException("key")) end
-    local comparer, indexs = this.comparer, this.indexs
+    local comparer, indexs, chain = this.comparer, this.indexs, this.chain
     local code = hashOf(comparer, key)
-    while true do
-      local index = indexs[code]
+    local head = indexs[code]
+    local previous, index = nil, head
+    while index ~= nil do
       local pair = this[index]
-      if pair == nil then
+      if equalsOf(comparer, pair[1], key) then
         if add then
-          local freeList, count = this.freeList, this.count
-          if freeList then
-            index = freeList
-            pair = this[index]
-            this.freeList = pair[3]
-            pair[1], pair[2], pair[3] = key, value, nil
-          else
-            index = count + 1
-            this[index] = setmetatable({ key, value }, this.__genericT__)
+          if set then
+            pair[2] = value
+            return
           end
-          indexs[code] = index
-          this.count = count + 1
-          versions[this] = (versions[this] or 0) + 1
-        else
-          return false
+          throw(ArgumentException("key already exists"))
         end
-        return
-      else
-        if equalsOf(comparer, pair[1], key) then
-          if add then
-            if set then
-              pair[2] = value
-              return
-            else
-              throw(ArgumentException("key already exists"))
-            end
-          else
-            indexs[code] = nil
-            local freeList, count = this.freeList, this.count
-            pair[1], pair[2], pair[3] = nil, nil, freeList
-            this.freeList = index
-            this.count = count - 1
-            versions[this] = (versions[this] or 0) + 1
-            return true
-          end
+        local after = chain[index]
+        if previous == nil then
+          indexs[code] = after
         else
-          code = code + 1
+          chain[previous] = after
         end
+        chain[index] = nil
+        local freeList, count = this.freeList, this.count
+        pair[1], pair[2], pair[3] = nil, nil, freeList
+        this.freeList = index
+        this.count = count - 1
+        versions[this] = (versions[this] or 0) + 1
+        return true
       end
+      previous, index = index, chain[index]
     end
+    if not add then
+      return false
+    end
+    local freeList, count = this.freeList, this.count
+    if freeList then
+      index = freeList
+      local pair = this[index]
+      this.freeList = pair[3]
+      pair[1], pair[2], pair[3] = key, value, nil
+    else
+      index = count + 1
+      this[index] = setmetatable({ key, value }, this.__genericT__)
+    end
+    chain[index] = head
+    indexs[code] = index
+    this.count = count + 1
+    versions[this] = (versions[this] or 0) + 1
   end
 
   local function addRange(this, dictionary)
@@ -595,20 +597,16 @@ local ArrayDictionary = (function ()
   end
 
   local function find(this, key)
-    local comparer, indexs = this.comparer, this.indexs
-    local code = hashOf(comparer, key)
-    while true do
-      local index = indexs[code]
+    local comparer, chain = this.comparer, this.chain
+    local index = this.indexs[hashOf(comparer, key)]
+    while index ~= nil do
       local pair = this[index]
-      if pair == nil then
-        return nil
-      end
       if equalsOf(comparer, pair[1], key) then
         return pair
-      else
-        code = code + 1
       end
+      index = chain[index]
     end
+    return nil
   end
 
   return {
@@ -637,6 +635,7 @@ local ArrayDictionary = (function ()
       end
       this.comparer = Comparer or EqualityComparer(this.__genericTKey__).getDefault()
       this.indexs = {}
+      this.chain = {}
       if dict then
         addRange(this, dict)
       end
@@ -657,7 +656,7 @@ local ArrayDictionary = (function ()
     Clear = function (this)
       -- Removes leave their places behind, which a Clear forgets even when no entry is left.
       if this.count > 0 or this.freeList ~= nil then
-        this.indexs, this.count, this.freeList = {}, 0, nil
+        this.indexs, this.chain, this.count, this.freeList = {}, {}, 0, nil
         Array.clear(this)
       end
     end,
